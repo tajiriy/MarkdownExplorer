@@ -388,37 +388,18 @@ Friend NotInheritable Class UserStyleService
     ''' 受け取る前の知らせも捨てない）。
     ''' </summary>
     Private Function CreateWatcher(folder As String, version As Integer) As FileSystemWatcher
-        Dim scope As FolderWatchScope = FolderWatchScope.Create(folder)
-        If scope Is Nothing Then Throw New PathTooLongException("パスが長く、見張りを張れる短い祖先がドライブの直下・共有しかないので張らない: " & folder)
-        If Not Directory.Exists(scope.WatchPath) Then Throw New DirectoryNotFoundException("スタイルのフォルダがない: " & folder)
-        Dim watcher As New FileSystemWatcher(scope.WatchPath) With {
-            .IncludeSubdirectories = scope.IncludeSubdirectories,
-            .NotifyFilter = NotifyFilters.FileName Or NotifyFilters.LastWrite Or NotifyFilters.Size,
-            .InternalBufferSize = 64 * 1024}
-        Try
-            Dim changed As FileSystemEventHandler =
-                Sub(sender, e)
-                    Dim renamed As RenamedEventArgs = TryCast(e, RenamedEventArgs)
-                    Dim oldPath As String = If(renamed Is Nothing, Nothing, renamed.OldFullPath)
-                    If Not scope.Touches(e.ChangeType, e.FullPath, oldPath) Then Return
-                    ' .css の変化。削除・名前の変更は、祖先に張ったときのフォルダ自身・祖先のものも通す（.css でない項目のものも通るが、読み直すだけ）
-                    Dim removed As Boolean = e.ChangeType = WatcherChangeTypes.Deleted OrElse e.ChangeType = WatcherChangeTypes.Renamed
-                    If Not (IsStyleFile(e.FullPath) OrElse IsStyleFile(oldPath) OrElse removed) Then Return
-                    PostToUi(Sub() OnStyleFolderChanged(version))
-                End Sub
-            AddHandler watcher.Created, changed
-            AddHandler watcher.Deleted, changed
-            AddHandler watcher.Changed, changed
-            AddHandler watcher.Renamed, Sub(sender, e) changed(sender, e)
-            AddHandler watcher.Error, Sub(sender, e) PostToUi(Sub() OnWatchError(version, folder, e.GetException()))
-            watcher.EnableRaisingEvents = True
-            Return watcher
-        Catch
-            watcher.Dispose()
-            Throw
-        End Try
+        Return FolderChangeWatcher.Create(folder, True, "パスが長く、見張りを張れる短い祖先がドライブの直下・共有しかないので張らない: " & folder, "スタイルのフォルダがない: " & folder,
+            Sub(sender, scope, e)
+                Dim renamed As RenamedEventArgs = TryCast(e, RenamedEventArgs)
+                Dim oldPath As String = If(renamed Is Nothing, Nothing, renamed.OldFullPath)
+                If Not scope.Touches(e.ChangeType, e.FullPath, oldPath) Then Return
+                ' .css の変化。削除・名前の変更は、祖先に張ったときのフォルダ自身・祖先のものも通す（.css でない項目のものも通るが、読み直すだけ）
+                Dim removed As Boolean = e.ChangeType = WatcherChangeTypes.Deleted OrElse e.ChangeType = WatcherChangeTypes.Renamed
+                If Not (IsStyleFile(e.FullPath) OrElse IsStyleFile(oldPath) OrElse removed) Then Return
+                PostToUi(Sub() OnStyleFolderChanged(version))
+            End Sub,
+            Sub(sender, e) PostToUi(Sub() OnWatchError(version, folder, e.GetException())))
     End Function
-
     Private Shared Function IsStyleFile(path As String) As Boolean
         Return path IsNot Nothing AndAlso path.EndsWith(UserStyleCatalog.Extension, StringComparison.OrdinalIgnoreCase)
     End Function
