@@ -212,9 +212,15 @@ Namespace Settings
             Dim result As New List(Of SettingsItemChange)()
             Dim add As Action(Of String, Func(Of AppSettings, Object)) =
                 Sub(label, getter)
-                    Dim before As String = Describe(getter(current))
-                    Dim after As String = Describe(getter(merged))
-                    If before <> after Then result.Add(New SettingsItemChange(label, before, after))
+                    ' 変わるかは切る前の値で決める（表示は切るので、11 個目以降・80 文字より後だけの違いが見えなくなる）
+                    Dim valueBefore As Object = getter(current)
+                    Dim valueAfter As Object = getter(merged)
+                    If RawText(valueBefore) = RawText(valueAfter) Then Return
+                    Dim before As String = Describe(valueBefore)
+                    Dim after As String = Describe(valueAfter)
+                    ' 表示が同じになる違い（切った先だけが違う）は、利用者が気づけるように一言足す
+                    If before = after Then after &= SameDisplayNote
+                    result.Add(New SettingsItemChange(label, before, after))
                 End Sub
             ' 通信に関わる項目は先頭に並べる（一覧が長くても見落とさないように）
             add("プレビューで外部の画像を読み込む", Function(x) x.Preview.LoadExternalImages)
@@ -262,6 +268,17 @@ Namespace Settings
 
         ''' <summary>一覧の値で、並べる要素の数の上限。</summary>
         Private Const MaxDisplayItems As Integer = 10
+
+        ''' <summary>表示が同じなのに中身が違うときに、取り込む値の後ろに足す一言。</summary>
+        Public Const SameDisplayNote As String = "（中身が違います）"
+
+        ''' <summary>値を比べるための、切る前の文字列（一覧は要素を順のまま並べる。<see cref="Merge"/> は一覧をそのまま入れる）。</summary>
+        Private Shared Function RawText(value As Object) As String
+            If value Is Nothing Then Return ""
+            Dim list As IEnumerable(Of String) = TryCast(value, IEnumerable(Of String))
+            If list IsNot Nothing Then Return String.Join(ChrW(0), list.Select(Function(item) If(item, "")))
+            Return Convert.ToString(value, Globalization.CultureInfo.InvariantCulture)
+        End Function
 
         Private Shared Function Describe(value As Object) As String
             If value Is Nothing Then Return "（なし）"

@@ -54,4 +54,40 @@ Public Class SettingsImportItemsTests
         Assert.IsTrue(extensions.After.Length <= 81)
     End Sub
 
+    ''' <summary>11 個目以降だけが違う一覧は、表示が同じでも「変わる項目」に出る（一言が付く）。</summary>
+    <TestMethod>
+    Public Sub ListDifferingOnlyAfterTheShownItemsIsListed()
+        Dim current As New AppSettings()
+        current.Preview.TextExtensions = Enumerable.Range(0, 12).Select(Function(i) ".e" & i.ToString()).ToList()
+        Dim imported As New AppSettings()
+        imported.Preview.TextExtensions = Enumerable.Range(0, 12).Select(Function(i) ".e" & i.ToString()).ToList()
+        imported.Preview.TextExtensions(11) = ".changed"
+        Dim changes As List(Of SettingsItemChange) = SettingsTransfer.CompareItems(current, imported)
+        Dim item As SettingsItemChange = changes.Single()
+        Assert.IsTrue(item.Label.StartsWith("テキストとして", StringComparison.Ordinal))
+        Assert.IsTrue(item.After.EndsWith(SettingsTransfer.SameDisplayNote, StringComparison.Ordinal), item.After)
+    End Sub
+
+    ''' <summary>80 文字より後だけが違う文字列も、「変わる項目」に出る。</summary>
+    <TestMethod>
+    Public Sub TextDifferingOnlyAfterTheShownLengthIsListed()
+        Dim current As New AppSettings()
+        current.General.UiFontFamily = String.Concat(Enumerable.Repeat("x", 100)) & "a"
+        Dim imported As New AppSettings()
+        imported.General.UiFontFamily = String.Concat(Enumerable.Repeat("x", 100)) & "b"
+        Dim item As SettingsItemChange = SettingsTransfer.CompareItems(current, imported).Single()
+        Assert.AreEqual("画面のフォント", item.Label)
+        Assert.IsTrue(item.After.EndsWith(SettingsTransfer.SameDisplayNote, StringComparison.Ordinal), item.After)
+    End Sub
+
+    ''' <summary>表示が違うときは、一言を足さない。</summary>
+    <TestMethod>
+    Public Sub NoteIsNotAddedWhenDisplayDiffers()
+        Dim current As New AppSettings()
+        Dim imported As New AppSettings()
+        imported.Search.ResultLimit = 123
+        Dim item As SettingsItemChange = SettingsTransfer.CompareItems(current, imported).Single()
+        Assert.IsFalse(item.After.Contains(SettingsTransfer.SameDisplayNote))
+    End Sub
+
 End Class
