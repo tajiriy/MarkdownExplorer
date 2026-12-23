@@ -197,12 +197,12 @@ Partial Public Class ViewerForm
         Dim savable As Boolean = dirty AndAlso _saveTask Is Nothing
         If SaveButton.Enabled <> savable Then SaveButton.Enabled = savable
         Dim label As String = If(Not editing, "", If(dirty, "編集モード（未保存）", "編集モード"))
-        If EditModeLabel.Text <> label OrElse EditModeLabel.Available <> (label.Length > 0) Then SetStatusLabel(EditModeLabel, label)
+        If EditModeLabel.PlainText <> label OrElse EditModeLabel.Available <> (label.Length > 0) Then SetStatusLabel(EditModeLabel, label)
         If _titleDirty <> dirty Then
             _titleDirty = dirty
             ShowTitle()
             ' また直し始めたら、前の「保存しました」は消す
-            If dirty AndAlso MessageLabel.Text = SavedText Then MessageLabel.Text = ""
+            If dirty AndAlso MessageLabel.PlainText = SavedText Then MessageLabel.PlainText = ""
         End If
         UpdatePdfButton()
         UpdateShutdownBlock()
@@ -246,7 +246,7 @@ Partial Public Class ViewerForm
             StartEditing(_shownPath, restarting:=False)
         ElseIf CurrentInZip Then
             ' zip の中の文書は閲覧だけ（02 §5.6。M4-108a）
-            MessageLabel.Text = Core.Viewer.ArchiveDocument.ReadOnlyText
+            MessageLabel.PlainText = Core.Viewer.ArchiveDocument.ReadOnlyText
         End If
     End Sub
 
@@ -311,7 +311,7 @@ Partial Public Class ViewerForm
             Return
         End If
         If restarting AndAlso (_edit IsNot previous OrElse (previous IsNot Nothing AndAlso previous.Version <> previousVersion)) Then
-            MessageLabel.Text = "読み直す間に文字を直したので、読み直しをやめました（F5 でもう一度読み直せます）"
+            MessageLabel.PlainText = "読み直す間に文字を直したので、読み直しをやめました（F5 でもう一度読み直せます）"
             UpdateEditUi()
             Return
         End If
@@ -320,7 +320,7 @@ Partial Public Class ViewerForm
                 EndEditing()
                 If _viewerReady Then LoadDocument(path, keepScroll:=True)
             End If
-            MessageLabel.Text = If(restarting, "編集モードを終えました: ", "編集モードに入れません: ") & problem
+            MessageLabel.PlainText = If(restarting, "編集モードを終えました: ", "編集モードに入れません: ") & problem
             UpdateEditUi()
             Return
         End If
@@ -335,7 +335,7 @@ Partial Public Class ViewerForm
         _loadVersion += 1
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
         ' 前の編集の知らせ（保存しました・書式が変わりましたなど）は消す
-        MessageLabel.Text = ""
+        MessageLabel.PlainText = ""
         _edit = New EditSession(read.Read.Text, read.Read.Encoding, read.Read.Stamp)
         _editPath = path
         _pageEditKind = PageEditStateKind.None
@@ -356,7 +356,7 @@ Partial Public Class ViewerForm
         If _edit Is Nothing Then Return
         AppServices.Log.Write(LogLevel.Info, "ビューワ: 編集モードを終えた: " & _editPath)
         ' 編集の知らせは消す（わけを出すときは、呼び出し側が後で出す）
-        MessageLabel.Text = ""
+        MessageLabel.PlainText = ""
         _edit = Nothing
         _editPath = Nothing
         _editToken = Nothing
@@ -421,18 +421,18 @@ Partial Public Class ViewerForm
                 Dim timing As New RenderTiming(EditTimingLabel & path, begun, (converting - begun) * 1000.0 / Stopwatch.Frequency, RenderTiming.Since(converting))
                 _page.ShowEdit(view.Html, view.Map.Token, timing, keepScroll:=True, shift:=shift)
                 ShowOutline(view.Map.Outline)
-                If notice IsNot Nothing Then MessageLabel.Text = notice
+                If notice IsNot Nothing Then MessageLabel.PlainText = notice
                 ' ページ内検索・本文検索の強調を、描き直した本文で付け直す（02 §7.7）
                 RefreshFind(True)
                 RefreshBodyHighlight(scroll:=False)
                 Exit Do
             Loop
         Catch ex As DocumentTooComplexException
-            If Not IsDisposed AndAlso _edit Is session Then MessageLabel.Text = "入れ子が深すぎるので、表示できません（Ctrl+Z で戻せます）。"
+            If Not IsDisposed AndAlso _edit Is session Then MessageLabel.PlainText = "入れ子が深すぎるので、表示できません（Ctrl+Z で戻せます）。"
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 編集の本文を描けなかった: " & path, ex)
-            If Not IsDisposed AndAlso _edit Is session Then MessageLabel.Text = "編集の本文を描けませんでした（ログを確認してください）。"
+            If Not IsDisposed AndAlso _edit Is session Then MessageLabel.PlainText = "編集の本文を描けませんでした（ログを確認してください）。"
         End Try
     End Sub
 
@@ -479,7 +479,7 @@ Partial Public Class ViewerForm
                 UpdateEditUi()
             Case RunEditOutcome.Rejected
                 _page.SendEdit(PageEditMessages.EditRevert(run.Token, run.Run, result.Text))
-                MessageLabel.Text = result.Refusal
+                MessageLabel.PlainText = result.Refusal
         End Select
     End Sub
 
@@ -584,7 +584,7 @@ Partial Public Class ViewerForm
         If IsDisposed OrElse _edit IsNot session Then Return False
         If session.Map Is Nothing OrElse Not String.Equals(session.Map.Token, token, StringComparison.Ordinal) Then
             ' 描き直しを待っている（対応を外した）なら、描き直しの知らせを出すので、ここでは出さない
-            If session.Map IsNot Nothing Then MessageLabel.Text = StaleMenuText
+            If session.Map IsNot Nothing Then MessageLabel.PlainText = StaleMenuText
             Return False
         End If
         If _editingRun >= 0 Then
@@ -613,7 +613,7 @@ Partial Public Class ViewerForm
         ' 確かめで形が違った（対応を外して描き直している）・確かめが終わらない
         If session.Map Is Nothing OrElse Not String.Equals(session.Map.Token, token, StringComparison.Ordinal) Then Return False
         If _checkingSession Is session OrElse session.NeedsCheck Then
-            MessageLabel.Text = "打った文字を確かめ終えられなかったので、操作をやめました（もう一度操作してください）"
+            MessageLabel.PlainText = "打った文字を確かめ終えられなかったので、操作をやめました（もう一度操作してください）"
             Return False
         End If
         Return True
@@ -635,14 +635,14 @@ Partial Public Class ViewerForm
             If attempt.Edit IsNot Nothing Then
                 AfterChange(previous, started)
             ElseIf attempt.Refusal IsNot Nothing Then
-                MessageLabel.Text = attempt.Refusal
+                MessageLabel.PlainText = attempt.Refusal
             End If
             Return
         End If
         ' 頼んだ入力欄のものだけを受ける（目印・ブロックが合わないものは、古いか信頼できない）
         Dim sourceRequest As SourceEditRequest = _sourceRequest
         If sourceRequest Is Nothing OrElse Not sourceRequest.Matches(source) Then
-            MessageLabel.Text = StaleMenuText
+            MessageLabel.PlainText = StaleMenuText
             Return
         End If
         _sourceRequest = Nothing
@@ -676,14 +676,14 @@ Partial Public Class ViewerForm
         If attempt.Edit IsNot Nothing Then
             AfterChange(before, started)
         ElseIf attempt.Refusal IsNot Nothing Then
-            MessageLabel.Text = attempt.Refusal
+            MessageLabel.PlainText = attempt.Refusal
         End If
     End Sub
 
     ''' <summary>足す入力欄の上限を超える分を、ページが止めた（02 §7.7）。</summary>
     Private Sub OnEditInsertLimited()
         If _edit Is Nothing OrElse _insertRequest Is Nothing OrElse IsDisposed Then Return
-        MessageLabel.Text = "足す入力欄に打てるのは、1 つの入力欄に 1MB まで、入力欄は 1,000 まで（合わせて 10MB まで）です"
+        MessageLabel.PlainText = "足す入力欄に打てるのは、1 つの入力欄に 1MB まで、入力欄は 1,000 まで（合わせて 10MB まで）です"
     End Sub
 
     ''' <summary>
@@ -728,7 +728,7 @@ Partial Public Class ViewerForm
     ''' <summary>直せない所をダブルクリックした。</summary>
     Private Sub OnEditDenied()
         If _edit Is Nothing OrElse IsDisposed Then Return
-        MessageLabel.Text = "ここはその場では直せません（右クリックの「ソースを編集」で直せます）"
+        MessageLabel.PlainText = "ここはその場では直せません（右クリックの「ソースを編集」で直せます）"
     End Sub
 
     ''' <summary>
@@ -759,7 +759,7 @@ Partial Public Class ViewerForm
     Private Sub AfterChange(before As String, Optional started As Long = 0)
         Dim change As TextEdit = _edit.LastChange
         _find = Nothing
-        If MessageLabel.Text <> SavingText Then MessageLabel.Text = ""
+        If MessageLabel.PlainText <> SavingText Then MessageLabel.PlainText = ""
         RenderEdit(shift:=If(change Is Nothing, Nothing, LineShift.For(before, change)), started:=started)
         UpdateEditUi()
     End Sub
@@ -799,13 +799,13 @@ Partial Public Class ViewerForm
                     AfterChange(before)
                 Case HistoryOutcome.Mismatch
                     AppServices.Log.Write(LogLevel.Warning, "ビューワ: 元に戻す履歴が今の中身と合わないので、履歴を捨てた")
-                    MessageLabel.Text = "元に戻す履歴が今の中身と合わないので、履歴を捨てました（変更はそのままです）"
+                    MessageLabel.PlainText = "元に戻す履歴が今の中身と合わないので、履歴を捨てました（変更はそのままです）"
                     UpdateEditUi()
             End Select
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 元に戻す・やり直すに失敗した", ex)
-            If Not IsDisposed Then MessageLabel.Text = "元に戻せませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "元に戻せませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -1034,11 +1034,11 @@ Partial Public Class ViewerForm
             If Not Await PrepareOperationAsync(session, token) Then Return
             Dim target As EditLinkTarget = session.LinkTargetOf(token, selection.Run, selection.Start, selection.End, selection.Selecting)
             If target Is Nothing Then
-                MessageLabel.Text = StaleMenuText
+                MessageLabel.PlainText = StaleMenuText
                 Return
             End If
             If target.Refusal IsNot Nothing Then
-                MessageLabel.Text = target.Refusal
+                MessageLabel.PlainText = target.Refusal
                 Return
             End If
             Dim url As String
@@ -1050,7 +1050,7 @@ Partial Public Class ViewerForm
             If IsDisposed OrElse _edit IsNot session Then Return
             ' ダイアログを出している間に描き直した（自動リロードなど）なら何もしない
             If session.Map Is Nothing OrElse Not String.Equals(session.Map.Token, token, StringComparison.Ordinal) Then
-                MessageLabel.Text = StaleLinkText
+                MessageLabel.PlainText = StaleLinkText
                 Return
             End If
             ' 描き直しの時間の始点（OK を押した時点。01 §7.1）
@@ -1060,12 +1060,12 @@ Partial Public Class ViewerForm
             If attempt.Edit IsNot Nothing Then
                 AfterChange(before, started)
             ElseIf attempt.Refusal IsNot Nothing Then
-                MessageLabel.Text = attempt.Refusal
+                MessageLabel.PlainText = attempt.Refusal
             End If
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: リンクを設定できなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "リンクを設定できませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "リンクを設定できませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -1159,7 +1159,7 @@ Partial Public Class ViewerForm
                     If target.Table < 0 OrElse target.Table >= map.Blocks.Count OrElse target.Row < 0 Then Return
                     Dim aligns As List(Of ColumnAlignment) = TableAlignment.Alignments(session.Text, map.Blocks(target.Table))
                     If aligns.Count = 0 OrElse aligns.Count > PageEditMessages.MaxInsertInputs Then
-                        MessageLabel.Text = "この表には、ここから行を足せません（「ソースを編集」で足せます）"
+                        MessageLabel.PlainText = "この表には、ここから行を足せません（「ソースを編集」で足せます）"
                         Return
                     End If
                     request = PageEditInsert.ForRow(map.Token, _insertId, target.Table, target.Row, below, aligns)
@@ -1172,7 +1172,7 @@ Partial Public Class ViewerForm
                     attempt = BlockInsertion.Paragraphs(session.Text, map, places.Place, below, probe)
             End Select
             If attempt.Edit Is Nothing Then
-                If attempt.Refusal IsNot Nothing Then MessageLabel.Text = attempt.Refusal
+                If attempt.Refusal IsNot Nothing Then MessageLabel.PlainText = attempt.Refusal
                 Return
             End If
             _insertRequest = request
@@ -1180,7 +1180,7 @@ Partial Public Class ViewerForm
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 足す入力欄を出せなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "足す入力欄を出せませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "足す入力欄を出せませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -1198,7 +1198,7 @@ Partial Public Class ViewerForm
             If Not atEnd AndAlso places.Place < 0 Then Return
             Dim attempt As EditAttempt = BlockInsertion.Markdown(session.Text, map, places.Place, below, "x")
             If attempt.Edit Is Nothing Then
-                If attempt.Refusal IsNot Nothing Then MessageLabel.Text = attempt.Refusal
+                If attempt.Refusal IsNot Nothing Then MessageLabel.PlainText = attempt.Refusal
                 Return
             End If
             _markdownRequest = New MarkdownInsertRequest(map.Token, places.Place, below)
@@ -1206,7 +1206,7 @@ Partial Public Class ViewerForm
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: Markdown を追加の入力欄を出せなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "Markdown を追加の入力欄を出せませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "Markdown を追加の入力欄を出せませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -1270,14 +1270,14 @@ Partial Public Class ViewerForm
             If operation(session, target) Then
                 AfterChange(before, started)
             ElseIf session.Map Is Nothing OrElse Not String.Equals(session.Map.Token, target.Token, StringComparison.Ordinal) Then
-                MessageLabel.Text = StaleMenuText
+                MessageLabel.PlainText = StaleMenuText
             ElseIf unchanged IsNot Nothing Then
-                MessageLabel.Text = unchanged
+                MessageLabel.PlainText = unchanged
             End If
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 編集の操作に失敗した", ex)
-            If Not IsDisposed Then MessageLabel.Text = "操作できませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "操作できませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -1296,14 +1296,14 @@ Partial Public Class ViewerForm
             If attempt.Edit IsNot Nothing Then
                 AfterChange(before, started)
             ElseIf attempt.Refusal IsNot Nothing Then
-                MessageLabel.Text = attempt.Refusal
+                MessageLabel.PlainText = attempt.Refusal
             Else
-                MessageLabel.Text = StaleMenuText
+                MessageLabel.PlainText = StaleMenuText
             End If
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 編集の操作に失敗した", ex)
-            If Not IsDisposed Then MessageLabel.Text = "操作できませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "操作できませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -1318,7 +1318,7 @@ Partial Public Class ViewerForm
             If _pageEditKind = PageEditStateKind.Source Then Return
             Dim text As String = session.BlockSource(target.Token, target.Block)
             If text Is Nothing Then
-                MessageLabel.Text = StaleMenuText
+                MessageLabel.PlainText = StaleMenuText
                 Return
             End If
             _sourceRequest = New SourceEditRequest(target.Token, target.Block)
@@ -1326,7 +1326,7 @@ Partial Public Class ViewerForm
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: ソースの編集を出せなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "ソースの編集を出せませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "ソースの編集を出せませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -1345,7 +1345,7 @@ Partial Public Class ViewerForm
             If block >= map.Blocks.Count OrElse map.Blocks(block).Kind <> EditBlockKind.Diagram Then Return
             Dim text As String = session.DiagramSource(map.Token, block)
             If text Is Nothing Then
-                MessageLabel.Text = "この図は「ソースを編集」で直してください"
+                MessageLabel.PlainText = "この図は「ソースを編集」で直してください"
                 Return
             End If
             _diagramRequest = New DiagramEditRequest(map.Token, block)
@@ -1353,7 +1353,7 @@ Partial Public Class ViewerForm
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 図の編集を出せなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "図の編集を出せませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "図の編集を出せませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -1367,7 +1367,7 @@ Partial Public Class ViewerForm
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 保存に失敗した", ex)
-            If Not IsDisposed Then MessageLabel.Text = "保存できませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "保存できませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -1417,7 +1417,7 @@ Partial Public Class ViewerForm
         End If
         Dim bytes As Byte() = encoded.Bytes
         Dim force As Boolean = False
-        MessageLabel.Text = SavingText
+        MessageLabel.PlainText = SavingText
         Try
             Do
                 Dim expected As Core.Editing.FileStamp = session.Stamp
@@ -1451,7 +1451,7 @@ Partial Public Class ViewerForm
                             ShowStatus(ViewerStatus.For(New DecodedText(session.Encoding, Nothing).EncodingName, bytes.LongLength, written.LastWriteTimeUtc.Value))
                         End If
                         ClearReloadNotice()
-                        MessageLabel.Text = SavedText
+                        MessageLabel.PlainText = SavedText
                         AppServices.Log.Write(LogLevel.Info, "ビューワ: 保存した: " & path)
                         Return True
                     Case EditableWriteOutcome.Changed
@@ -1465,7 +1465,7 @@ Partial Public Class ViewerForm
                 End Select
                 If IsDisposed OrElse _edit IsNot session Then Return False
                 force = True
-                MessageLabel.Text = SavingText
+                MessageLabel.PlainText = SavingText
             Loop
         Catch ex As Exception When LocationChecker.IsExpected(ex) OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
             ' 書けない（アクセス拒否・ほかのアプリが使用中・切断など。想定内）
@@ -1514,7 +1514,7 @@ Partial Public Class ViewerForm
             ShowStatus(ViewerStatus.For(New DecodedText(late.Session.Encoding, Nothing).EncodingName, late.Length, written.LastWriteTimeUtc.Value))
         End If
         ClearReloadNotice()
-        MessageLabel.Text = SavedText
+        MessageLabel.PlainText = SavedText
         AppServices.Log.Write(LogLevel.Info, "ビューワ: 時間切れの後に保存が終わった: " & _editPath)
         UpdateEditUi()
         ' 保存の間に見送った自動リロードは、ふつうの保存と同じく、終わってから行う
@@ -1526,7 +1526,7 @@ Partial Public Class ViewerForm
 
     ''' <summary>ステータスバーの「保存しています…」を消す（ほかの知らせなら残す）。</summary>
     Private Sub ClearSavingText()
-        If MessageLabel.Text = SavingText Then MessageLabel.Text = ""
+        If MessageLabel.PlainText = SavingText Then MessageLabel.PlainText = ""
     End Sub
 
     ''' <summary>ビューワを前に出してから、ビューワを持ち主にしたメッセージボックスを出す（03 §2.3）。</summary>
@@ -1572,7 +1572,7 @@ Partial Public Class ViewerForm
         End If
         If _confirming Then
             ' 確かめている途中の操作は受けない（黙って捨てずに知らせる）
-            MessageLabel.Text = "未保存の変更を確かめている途中なので、この操作はやめました"
+            MessageLabel.PlainText = "未保存の変更を確かめている途中なので、この操作はやめました"
             Return
         End If
         _confirming = True
@@ -1712,7 +1712,7 @@ Partial Public Class ViewerForm
             ' 編集できなくなった（読み取り専用にされた・大きくなったなど）。閲覧モードに戻してわけを出す
             EndEditing()
             If _viewerReady Then LoadDocument(path, keepScroll:=True, reloading:=True)
-            MessageLabel.Text = "編集モードを終えました: " & EditableFile.RefusalText(read.Read)
+            MessageLabel.PlainText = "編集モードを終えました: " & EditableFile.RefusalText(read.Read)
             Return
         End If
         StartSession(path, read)

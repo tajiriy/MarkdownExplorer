@@ -854,13 +854,15 @@ Public Class HostForm
     ''' <summary>
     ''' シャットダウン・サインアウトの保存（B-FS-03。M4-327）。開いているエクスプローラの窓の状態を設定へ書いてから、同期で保存する（窓は閉じない。
     ''' OS の問い合わせの段階でも呼ばれ、シャットダウンが取り消されることがあるため）。何度走ってもよい（取り消しの後の本当の終了でも、また保存する）。
-    ''' ビューワの窓の状態は、その窓が閉じるときに書く。
+    ''' ビューワの窓の状態（位置・大きさ・パネルの幅など）も同じように書く（M4-366）。
     ''' </summary>
     Private Sub SaveForShutdown()
         Dim writers As New List(Of Action)()
         For Each window As Form In _windows.ToArray()
             Dim explorer As ExplorerForm = TryCast(window, ExplorerForm)
             If explorer IsNot Nothing AndAlso Not explorer.IsDisposed Then writers.Add(AddressOf explorer.SaveStateForShutdown)
+            Dim viewer As ViewerForm = TryCast(window, ViewerForm)
+            If viewer IsNot Nothing AndAlso Not viewer.IsDisposed Then writers.Add(AddressOf viewer.SaveStateForShutdown)
         Next
         ShutdownSave.Run(writers, Sub()
                                       AppServices.SaveSettings()

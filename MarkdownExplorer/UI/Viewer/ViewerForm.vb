@@ -179,8 +179,8 @@ Public Class ViewerForm
         ShowStatus(ViewerStatus.Empty)
         CreateReloadWatcher()
         _webViewGuide = New WebViewGuide(ViewerGuidePanel, ViewerView, ViewerRuntimeLabel, ViewerRuntimeLink, ViewerFailedLabel, ViewerStoppedLabel,
-                                         Sub(text) MessageLabel.Text = text)
-        _links = New DocumentLinkRouter(Me, "ビューワ", Function() If(_files Is Nothing, Nothing, _files.DocumentPath), Sub(text) MessageLabel.Text = ToolStripText.Escape(text),
+                                         Sub(text) MessageLabel.PlainText = text)
+        _links = New DocumentLinkRouter(Me, "ビューワ", Function() If(_files Is Nothing, Nothing, _files.DocumentPath), Sub(text) MessageLabel.PlainText = text,
                                         AddressOf OpenLink)
         Dim service As IndexService = AppServices.Index
         If service IsNot Nothing Then AddHandler service.Loaded, AddressOf IndexService_Loaded
@@ -305,13 +305,13 @@ Public Class ViewerForm
         Dim width As Integer = Math.Max(0, ViewerToolStrip.DisplayRectangle.Width - others - PathLabel.Margin.Horizontal - LogicalToDeviceUnits(2))
         If PathLabel.Width <> width Then PathLabel.Width = width
         Dim path As String = _history.Current
-        PathLabel.Text = If(path Is Nothing, "", ToolStripText.Escape(FitText(path, width - LogicalToDeviceUnits(8), PathLabel.Font)))
+        PathLabel.PlainText = If(path Is Nothing, "", FitText(path, width - LogicalToDeviceUnits(8), PathLabel.Font))
     End Sub
 
     ''' <summary>
     ''' text が width に収まらなければ、先頭を「…」にして、収まるだけの末尾を残す（末尾のファイル名を優先して見せる）。幅は、ToolStrip に出すときの
-    ''' アンパサンドの扱い（<see cref="ToolStripText.Escape"/> で 2 つにして、1 つとして描かれる）に合わせて、置き換える前の文字を NoPrefix で測る。
-    ''' サロゲートペアの途中では切らない。返すのは置き換える前の文字で、出すときに <see cref="ToolStripText.Escape"/> を通す。
+    ''' アンパサンドの扱い（<see cref="PlainToolStripLabel"/> が 2 つにして、1 つとして描かれる）に合わせて、置き換える前の文字を NoPrefix で測る。
+    ''' サロゲートペアの途中では切らない。返すのは置き換える前の文字で、出すときは <see cref="PlainToolStripLabel.PlainText"/> に入れる。
     ''' </summary>
     Private Shared Function FitText(text As String, width As Integer, font As Font) As String
         If width <= 0 Then Return ""
@@ -399,9 +399,9 @@ Public Class ViewerForm
             _page.SetStyle(_styleCss)
             Dim notice As String = snapshot.Notice
             If notice IsNot Nothing Then
-                MessageLabel.Text = notice
-            ElseIf MessageLabel.Text.StartsWith(UserStyleService.NoticePrefix, StringComparison.Ordinal) Then
-                MessageLabel.Text = ""
+                MessageLabel.PlainText = notice
+            ElseIf MessageLabel.PlainText.StartsWith(UserStyleService.NoticePrefix, StringComparison.Ordinal) Then
+                MessageLabel.PlainText = ""
             End If
         Catch ex As Exception
             ' 想定外（記録して、独自スタイルなしで続ける。Async Sub の外へ出さない）
@@ -535,7 +535,7 @@ Public Class ViewerForm
             ShowStatus(ViewerStatus.For(read.EncodingName, read.Size, read.LastWriteTimeUtc))
             ClearReloadNotice()
             If prepared.Archive Is Nothing Then
-                If AutoReloadLabel.Text = ArchiveDocument.AutoReloadText Then SetStatusLabel(AutoReloadLabel, "")
+                If AutoReloadLabel.PlainText = ArchiveDocument.AutoReloadText Then SetStatusLabel(AutoReloadLabel, "")
                 WatchDocument(path)
             Else
                 ' zip の中の文書は見張らない（F5 で zip から取り出し直す。02 §5.6。M4-108a）
@@ -879,8 +879,8 @@ Public Class ViewerForm
         SetStatusLabel(ModifiedLabel, status.ModifiedText)
     End Sub
 
-    Private Shared Sub SetStatusLabel(label As ToolStripStatusLabel, text As String)
-        label.Text = text
+    Private Shared Sub SetStatusLabel(label As PlainStatusLabel, text As String)
+        label.PlainText = text
         label.Visible = text.Length > 0
     End Sub
 
@@ -1048,14 +1048,14 @@ Public Class ViewerForm
             If form IsNot Nothing Then form.Dispose()
             _pdfExport = Nothing
             UpdatePdfButton()
-            MessageLabel.Text = "PDF に出力のウィンドウを開けませんでした（ログを確認してください）。"
+            MessageLabel.PlainText = "PDF に出力のウィンドウを開けませんでした（ログを確認してください）。"
         End Try
     End Sub
 
     ''' <summary>PDF を書き出した（ステータスバーに知らせる。02 §7.6。M4-46）。</summary>
     Private Sub PdfExport_Saved(path As String)
         If IsDisposed Then Return
-        MessageLabel.Text = ToolStripText.Escape("PDF に出力しました: " & If(FolderPath.GetName(path), path))
+        MessageLabel.PlainText = "PDF に出力しました: " & If(FolderPath.GetName(path), path)
     End Sub
 
     Private Sub PdfExport_FormClosed(sender As Object, e As FormClosedEventArgs)
@@ -1095,7 +1095,7 @@ Public Class ViewerForm
         If Not HostForm.ConfirmLargeDocument(Me, path, size) OrElse IsDisposed Then Return
         Activate()
         OpenDocument(path, recordUsage:=True)
-        If notice IsNot Nothing Then MessageLabel.Text = notice
+        If notice IsNot Nothing Then MessageLabel.PlainText = notice
     End Sub
 
     ' ---- 外部エディタで開く（03 §2 の [Edit]・03 §5.2・02 §8。M2-54） ----
@@ -1114,7 +1114,7 @@ Public Class ViewerForm
             If IsDisposed OrElse path Is Nothing Then Return
             ' zip の中の文書は、外部エディタで開かない（直しても zip に戻らない。02 §5.6。M4-108a）
             If CurrentInZip Then
-                MessageLabel.Text = ArchiveDocument.ReadOnlyText
+                MessageLabel.PlainText = ArchiveDocument.ReadOnlyText
                 Return
             End If
             Dim toSavedLines As Boolean = False
@@ -1132,11 +1132,11 @@ Public Class ViewerForm
             End If
             If IsDisposed Then Return
             Dim problem As String = Await EditorLauncher.OpenAsync(path, line)
-            If problem IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.Text = ToolStripText.Escape(problem)
+            If problem IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.PlainText = problem
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 外部エディタで開けなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "外部エディタで開けませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "外部エディタで開けませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -1173,11 +1173,11 @@ Public Class ViewerForm
         If IsDisposed OrElse path Is Nothing Then Return
         Try
             Clipboard.SetDataObject(path, True, 5, 100)
-            MessageLabel.Text = ToolStripText.Escape("パスをコピーしました: " & path)
+            MessageLabel.PlainText = "パスをコピーしました: " & path
         Catch ex As Runtime.InteropServices.ExternalException
             ' ほかのアプリがクリップボードを開いたまま（想定内）
             AppServices.Log.Write(LogLevel.Warning, "ビューワ: パスをクリップボードに入れられなかった", ex)
-            MessageLabel.Text = "パスをコピーできませんでした（ほかのアプリがクリップボードを使っています）"
+            MessageLabel.PlainText = "パスをコピーできませんでした（ほかのアプリがクリップボードを使っています）"
         End Try
     End Sub
 
@@ -1590,11 +1590,11 @@ Public Class ViewerForm
             If matches.Count = 0 Then
                 ' 取り込んだ後に書き換わった・表示されない所にだけある（リンクの URL など）。先頭のまま知らせる
                 _page.ClearFind()
-                MessageLabel.Text = BodyNoticePrefix & "語が、表示した文書に見つかりません"
+                MessageLabel.PlainText = BodyNoticePrefix & "語が、表示した文書に見つかりません"
                 Return
             End If
             _page.ShowFindHits(find.Sequence, find.TextLength, matches, _bodyIndex, scroll)
-            MessageLabel.Text = BodyMatchText()
+            MessageLabel.PlainText = BodyMatchText()
         Catch ex As Exception
             ' 想定外（記録する。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 本文検索の語を強調できなかった", ex)
@@ -1607,7 +1607,7 @@ Public Class ViewerForm
         If count = 0 OrElse _find Is Nothing OrElse _page Is Nothing Then Return
         _bodyIndex = (_bodyIndex + If(forward, 1, -1) + count) Mod count
         _page.MoveFind(_find.Sequence, _bodyIndex)
-        MessageLabel.Text = BodyMatchText()
+        MessageLabel.PlainText = BodyMatchText()
     End Sub
 
     ''' <summary>「本文検索の一致: m / n」（5,000 件を超えたら「m / 5000+」）。</summary>
@@ -1628,7 +1628,7 @@ Public Class ViewerForm
 
     ''' <summary>ステータスバーの知らせが本文検索のものなら消す。</summary>
     Private Sub ClearBodyNotice()
-        If MessageLabel.Text.StartsWith(BodyNoticePrefix, StringComparison.Ordinal) Then MessageLabel.Text = ""
+        If MessageLabel.PlainText.StartsWith(BodyNoticePrefix, StringComparison.Ordinal) Then MessageLabel.PlainText = ""
     End Sub
 
     ' ---- 配色（03 §2 の [Theme]。M2-46b） ----
@@ -1668,14 +1668,14 @@ Public Class ViewerForm
             Dim saved As Boolean = Await AppServices.SaveSettingsAsync()
             If Not saved AndAlso Not IsDisposed Then
                 ' 設定が壊れていた回は、仕様どおり自動では保存しない（M3-00c）。そう伝える
-                MessageLabel.Text = If(AppServices.AutoSaveSuppressed,
+                MessageLabel.PlainText = If(AppServices.AutoSaveSuppressed,
                                        "設定が壊れていたため、この回は配色を保存しません（設定ウィンドウで適用すると保存されます）",
                                        "配色を保存できませんでした（次に起動したときは、元の配色に戻ります）")
             End If
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 配色を変えられなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "配色を変えられませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "配色を変えられませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -2262,16 +2262,16 @@ Public Class ViewerForm
             If IsDisposed OrElse FileTree.SelectedNode IsNot node Then Return
             If String.Equals(info.Path, _history.Current, StringComparison.OrdinalIgnoreCase) Then Return
             If _edit IsNot Nothing Then
-                MessageLabel.Text = PanelEditingText
+                MessageLabel.PlainText = PanelEditingText
                 Return
             End If
             If ViewerDocument.NeedsConfirmation(info.Size) Then
-                MessageLabel.Text = PanelLargeText
+                MessageLabel.PlainText = PanelLargeText
                 Return
             End If
             ' 選んで通っただけでダウンロードさせない（04 §9。属性はパネルを出したときのもの）
             If info.IsCloudOnly Then
-                MessageLabel.Text = PanelCloudText
+                MessageLabel.PlainText = PanelCloudText
                 Return
             End If
             OpenDocument(info.Path)
@@ -2300,9 +2300,9 @@ Public Class ViewerForm
 
     ''' <summary>キーで選んだだけでは開かなかった知らせ・フォルダを開いて出す文書がなかった知らせ（M4-101）を消す（次にパネルで選んだ・開いたとき）。</summary>
     Private Sub ClearPanelNotice()
-        Dim text As String = MessageLabel.Text
+        Dim text As String = MessageLabel.PlainText
         If text = PanelLargeText OrElse text = PanelCloudText OrElse text = PanelEditingText OrElse text = FolderNoMarkdownStatus OrElse text = FolderUnreadableStatus Then
-            MessageLabel.Text = ""
+            MessageLabel.PlainText = ""
         End If
     End Sub
 
@@ -2466,7 +2466,7 @@ Public Class ViewerForm
         Dim notice As String = If(_edit IsNot Nothing, PanelEditingText,
                                   If(ViewerDocument.NeedsConfirmation(info.Size), PanelLargeText, If(info.IsCloudOnly, PanelCloudText, Nothing)))
         If notice IsNot Nothing Then
-            MessageLabel.Text = notice
+            MessageLabel.PlainText = notice
             ShowFolderNotice(FolderChooseText, notice)
             Return
         End If
@@ -2489,7 +2489,7 @@ Public Class ViewerForm
     ''' </summary>
     Private Sub ShowFolderNotice(bodyText As String, statusText As String)
         If _history.Current IsNot Nothing Then
-            MessageLabel.Text = statusText
+            MessageLabel.PlainText = statusText
             Return
         End If
         _folderNotice = bodyText
@@ -2585,14 +2585,14 @@ Public Class ViewerForm
 
     ''' <summary>自動リロードの知らせを、ステータスバーに出す（読み込めたら消す）。</summary>
     Private Sub ShowReloadNotice(text As String)
-        MessageLabel.Text = ToolStripText.Escape(text)
-        _reloadNotice = MessageLabel.Text
+        MessageLabel.PlainText = text
+        _reloadNotice = MessageLabel.PlainText
     End Sub
 
     ''' <summary>自動リロードの知らせを消す（その後にほかの知らせ〔リンクなど〕を出していたら、そちらは残す）。</summary>
     Private Sub ClearReloadNotice()
         If _reloadNotice Is Nothing Then Return
-        If MessageLabel.Text = _reloadNotice Then MessageLabel.Text = ""
+        If MessageLabel.PlainText = _reloadNotice Then MessageLabel.PlainText = ""
         _reloadNotice = Nothing
     End Sub
 
@@ -2657,6 +2657,12 @@ Public Class ViewerForm
         settings.ShowFilePanel = If(_focusMode, _filePanelBeforeFocus, Not MainSplit.Panel1Collapsed)
         settings.ShowToc = If(_focusMode, _tocPanelBeforeFocus, Not ContentSplit.Panel2Collapsed)
         settings.Zoom = _zoom
+    End Sub
+
+    ''' <summary>OS のシャットダウンの前に、閉じずに状態を設定へ書く（HostForm が保存の前に呼ぶ。確かめは出さない。編集モードの未保存の確かめは変えない。何度呼んでもよい。M4-366）。</summary>
+    Friend Sub SaveStateForShutdown()
+        If IsDisposed OrElse Not _layoutReady Then Return
+        SaveWindowState()
     End Sub
 
     Private Sub ViewerForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed

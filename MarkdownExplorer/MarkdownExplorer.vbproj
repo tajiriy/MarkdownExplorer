@@ -110,6 +110,7 @@
     <Compile Include="App\UserStyleService.vb" />
     <Compile Include="App\ZipReads.vb" />
     <Compile Include="UI\Controls\PlainStatusLabel.vb" />
+    <Compile Include="UI\Controls\PlainToolStripLabel.vb" />
     <Compile Include="UI\Controls\ToolStripText.vb" />
     <Compile Include="UI\Controls\UserStyleCommands.vb" />
     <Compile Include="Platform\UpdateClient.vb" />
