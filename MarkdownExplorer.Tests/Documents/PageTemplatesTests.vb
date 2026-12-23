@@ -95,27 +95,36 @@ Public Class PageTemplatesTests
     End Sub
 
     ''' <summary>
-    ''' 2 つのテンプレートは、同梱のライブラリ（lib\）の後に、ページのスクリプトを <see cref="PageScriptFiles.Names"/> の順に（<c>defer</c> で）読み込む（04 §7.6。M4-361）。
-    ''' 並びが違うと、後のファイルが前のファイルの渡すものを受け取れない。js\ にあるのにテンプレートにないファイル・テンプレートにあるのにないファイルもない。
+    ''' 2 つのテンプレートは、同梱のライブラリ（lib\）を <c>defer</c> で読み込んだ後に、入口の app.js だけを ES モジュール（<c>type="module"</c>）として読み込む
+    ''' （モジュールは defer と同じく、ふつうのスクリプトの後に動く）。app.js が import で js\ の各ファイルを <see cref="PageScriptFiles.Names"/> の順に読み込む。
+    ''' js\ にあるのに import にないファイル・import にあるのにないファイルもない。各ファイルは page.js の入れ物を import する（04 §7.6。M4-361）。
     ''' </summary>
     <TestMethod>
-    Public Sub TemplatesLoadPageScriptsInOrderAfterLibraries()
+    Public Sub TemplatesLoadPageModuleAfterLibrariesAndEntryImportsInOrder()
         Dim folder As String = AssetsFolder()
         If folder Is Nothing Then Assert.Fail("リポジトリの MarkdownExplorer\Assets\web が見つからない")
         For Each name As String In {PageTemplates.StrictName, PageTemplates.ExternalImagesName}
             Dim html As String = File.ReadAllText(Path.Combine(folder, name))
-            Dim sources As List(Of String) = Regex.Matches(html, "<script src=""([^""]+)"" defer></script>").Cast(Of Match)().Select(Function(m) m.Groups(1).Value).ToList()
-            Dim libraries As List(Of String) = sources.Where(Function(s) s.StartsWith("lib/", StringComparison.Ordinal)).ToList()
+            Dim scripts As List(Of Match) = Regex.Matches(html, "<script\b[^>]*></script>").Cast(Of Match)().ToList()
+            Assert.AreEqual(Regex.Matches(html, "<script\b").Count, scripts.Count, name & ": 閉じていない・src のない script がある")
+            Dim libraries As List(Of Match) = scripts.Take(scripts.Count - 1).ToList()
             Assert.IsTrue(libraries.Count > 0, name)
-            Assert.IsTrue(sources.Take(libraries.Count).SequenceEqual(libraries), name & ": 同梱のライブラリが先")
-            CollectionAssert.AreEqual(PageScriptFiles.Names, sources.Skip(libraries.Count).ToList(), name)
-            Assert.AreEqual(Regex.Matches(html, "<script\b").Count, sources.Count, name & ": defer でない・src のない script がある")
+            For Each library As Match In libraries
+                Assert.IsTrue(Regex.IsMatch(library.Value, "^<script src=""lib/[^""]+"" defer></script>$"), name & ": 同梱のライブラリは defer で読む: " & library.Value)
+            Next
+            Assert.AreEqual("<script type=""module"" src=""app.js""></script>", scripts.Last().Value, name & ": 最後は app.js のモジュール")
         Next
+        Dim entry As String = File.ReadAllText(Path.Combine(folder, "app.js"))
+        Dim imported As List(Of String) = Regex.Matches(entry, "^import '\./(js/[\w-]+\.js)';", RegexOptions.Multiline).Cast(Of Match)().Select(Function(m) m.Groups(1).Value).ToList()
+        CollectionAssert.AreEqual(PageScriptFiles.Names.Where(Function(f) f.StartsWith("js/", StringComparison.Ordinal)).ToList(), imported, "app.js の import の並び")
         Dim onDisk As List(Of String) = Directory.GetFiles(Path.Combine(folder, "js"), "*.js").Select(Function(f) "js/" & Path.GetFileName(f)).OrderBy(Function(f) f, StringComparer.Ordinal).ToList()
-        Dim listed As List(Of String) = PageScriptFiles.Names.Where(Function(f) f.StartsWith("js/", StringComparison.Ordinal)).OrderBy(Function(f) f, StringComparer.Ordinal).ToList()
-        CollectionAssert.AreEqual(listed, onDisk, "js\ のファイルと一覧が合わない")
+        CollectionAssert.AreEqual(imported.OrderBy(Function(f) f, StringComparer.Ordinal).ToList(), onDisk, "js\ のファイルと import が合わない")
+        StringAssert.Contains(entry, "import { page } from './page.js';")
+        For Each relative As String In onDisk
+            StringAssert.Contains(File.ReadAllText(Path.Combine(folder, relative.Replace("/"c, "\"c))), "import { page } from '../page.js';", relative)
+        Next
+        StringAssert.Contains(File.ReadAllText(Path.Combine(folder, "page.js")), "export const page = {};")
     End Sub
-
     ''' <summary>
     ''' ページのスクリプトがファイルをまたいで使う名前（<c>page.名前</c>・<c>const { 名前 } = page</c>）は、どこかのファイルが <c>page.名前 = …</c> で渡している。
     ''' 渡し忘れや名前の変更の取りこぼしは、その操作をしたときに初めて例外になるので、ここで見張る（04 §7.6。M4-361）。
@@ -127,8 +136,8 @@ Public Class PageTemplatesTests
         Dim exported As New HashSet(Of String)({"state"})
         Dim used As New SortedSet(Of String)
         For Each script As String In PageScriptFiles.Names
-            ' 行コメントの中の言及は数えない
-            Dim code As String = String.Join(vbLf, File.ReadAllLines(Path.Combine(folder, script.Replace("/"c, "\"c))).Where(Function(l) Not l.TrimStart().StartsWith("//", StringComparison.Ordinal)))
+            ' 行コメント・import の行（'./page.js'）の中の言及は数えない
+            Dim code As String = String.Join(vbLf, File.ReadAllLines(Path.Combine(folder, script.Replace("/"c, "\"c))).Where(Function(l) Not l.TrimStart().StartsWith("//", StringComparison.Ordinal) AndAlso Not l.StartsWith("import ", StringComparison.Ordinal)))
             For Each m As Match In Regex.Matches(code, "^\s*page\.(\w+) = ", RegexOptions.Multiline)
                 exported.Add(m.Groups(1).Value)
             Next
