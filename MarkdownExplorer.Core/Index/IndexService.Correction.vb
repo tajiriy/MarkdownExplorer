@@ -125,13 +125,13 @@ Namespace Index
             Dim root As IndexRoot
             Dim rootFolder As String
             SyncLock _gate
-                layout = _layout
-                rules = _rules
+                layout = _registry.Layout
+                rules = _registry.Rules
                 If layout Is Nothing Then Return FolderRescanResult.NotRescanned
                 root = layout.OwnerOf(normalized)
                 If root Is Nothing Then Return FolderRescanResult.NotRescanned
                 rootFolder = layout.PathOf(root)
-                If Not _rootIds.ContainsKey(rootFolder) Then Return FolderRescanResult.NotRescanned
+                If Not _registry.HasRootId(rootFolder) Then Return FolderRescanResult.NotRescanned
             End SyncLock
             If monitor.StateOf(root) <> RootConnectionState.Connected Then Return FolderRescanResult.NotRescanned
             If String.Equals(rootFolder, normalized, StringComparison.OrdinalIgnoreCase) Then
@@ -264,13 +264,13 @@ Namespace Index
                 Dim rootFolder As String
                 Dim rootId As UShort
                 SyncLock _gate
-                    layout = _layout
-                    rules = _rules
+                    layout = _registry.Layout
+                    rules = _registry.Rules
                     If layout Is Nothing Then Return result
                     root = layout.OwnerOf(normalized)
                     If root Is Nothing Then Return result
                     rootFolder = layout.PathOf(root)
-                    If Not _rootIds.TryGetValue(rootFolder, rootId) Then Return result
+                    If Not _registry.TryGetRootId(rootFolder, rootId) Then Return result
                     If _correcting.ContainsKey(normalized) Then
                         ' 走っている補正が終わった後に、もう一度行う
                         _correcting(normalized) = True
