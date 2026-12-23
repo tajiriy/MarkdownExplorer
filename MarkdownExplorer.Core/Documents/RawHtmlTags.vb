@@ -10,7 +10,7 @@
         End Sub
 
         ''' <summary>
-        ''' 開いたままとみなさない要素（<see cref="Balance"/>）。中身を持たない要素（閉じタグを書かない）と、閉じタグを省ける要素（<c>p</c>・<c>li</c>・<c>td</c> など。
+        ''' 開いたままとみなさない要素（<see cref="Result.Balance"/>）。中身を持たない要素（閉じタグを書かない）と、閉じタグを省ける要素（<c>p</c>・<c>li</c>・<c>td</c> など。
         ''' 後の要素で暗黙に閉じるので、閉じずに書いた文書でも、以降を区切れるように）。
         ''' </summary>
         Private Shared ReadOnly OptionalEnd As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
