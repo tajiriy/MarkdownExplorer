@@ -78,20 +78,25 @@ Partial Public Class ExplorerForm
     ''' 項目は含めない（つながらないので、操作しても止まるだけ。02 §2.7）。検索結果でフォルダとその中の項目を一緒に選んだときは、フォルダだけにする。
     ''' </summary>
     Private Function SelectedItemsForOperation() As List(Of String)
-        Dim paths As New List(Of String)()
-        ' ドライブの一覧の行は、ファイル操作の対象にしない（ドライブそのものを消したり移したりしない。02 §5.7。M4-270）
-        If ActivePane.IsShowingDrives Then Return paths
-        For Each index As Integer In ActivePane.List.SelectedIndices
-            If ActivePane.IsShowingResults Then
-                If index >= ActivePane.ResultRows.Count Then Continue For
-                Dim row As SearchResultRow = ActivePane.ResultRows(index)
-                If row.Kind <> SearchRowKind.Item OrElse row.Status <> SearchRowStatus.Normal Then Continue For
-                paths.Add(row.FullPath)
-            ElseIf index < ActivePane.Contents.Entries.Count Then
-                paths.Add(IO.Path.Combine(ActivePane.Contents.Path, ActivePane.Contents.Entries(index).Name))
-            End If
-        Next
-        Return FolderPath.RemoveNested(paths)
+        ' 決め方は Core の SelectionTargets（M4-353a）。ドライブの一覧の行は、ファイル操作の対象にしない（02 §5.7。M4-270）
+        Dim rows As New List(Of SelectionRow)()
+        If Not ActivePane.IsShowingDrives Then
+            For Each index As Integer In ActivePane.List.SelectedIndices
+                rows.Add(SelectionRowAt(ActivePane, index))
+            Next
+        End If
+        Return SelectionTargets.OperationPaths(ActivePane.IsShowingDrives, rows)
+    End Function
+
+    ''' <summary>一覧の行 index を、対象を決める入力にする（範囲の外なら Nothing。ドライブの一覧では呼ばない）。</summary>
+    Private Shared Function SelectionRowAt(pane As ExplorerPane, index As Integer) As SelectionRow
+        If pane.IsShowingResults Then
+            If index < 0 OrElse index >= pane.ResultRows.Count Then Return Nothing
+            Return SelectionRow.ForResult(pane.ResultRows(index))
+        End If
+        If index < 0 OrElse index >= pane.Contents.Entries.Count Then Return Nothing
+        Dim entry As FileEntry = pane.Contents.Entries(index)
+        Return SelectionRow.ForEntry(IO.Path.Combine(pane.Contents.Path, entry.Name), entry.IsDirectory)
     End Function
 
     ''' <summary>
@@ -583,12 +588,7 @@ Partial Public Class ExplorerForm
     ''' <summary>一覧の行 index の項目のパス（見出しの行・範囲の外なら Nothing）。</summary>
     Private Function ItemPathAt(pane As ExplorerPane, index As Integer) As String
         If index < 0 Then Return Nothing
-        If pane.IsShowingResults Then
-            If index >= pane.ResultRows.Count OrElse pane.ResultRows(index).Kind <> SearchRowKind.Item Then Return Nothing
-            Return pane.ResultRows(index).FullPath
-        End If
-        If index >= pane.Contents.Entries.Count Then Return Nothing
-        Return IO.Path.Combine(pane.Contents.Path, pane.Contents.Entries(index).Name)
+        Return SelectionTargets.ItemPath(SelectionRowAt(pane, index))
     End Function
 
     ''' <summary>項目（ファイルかフォルダ）があるか。長いパスでも確かめられるように <c>\\?\</c> を付けて調べる（04 §4.3）。UI スレッドの外で呼ぶ。</summary>
@@ -652,21 +652,11 @@ Partial Public Class ExplorerForm
     Private Function RenameCandidateAt(pane As ExplorerPane, index As Integer, ByRef isFolder As Boolean) As String
         isFolder = False
         If index < 0 Then Return Nothing
-        Dim path As String
-        If pane.IsShowingResults Then
-            If index >= pane.ResultRows.Count Then Return Nothing
-            Dim row As SearchResultRow = pane.ResultRows(index)
-            If row.Kind <> SearchRowKind.Item OrElse row.Status <> SearchRowStatus.Normal OrElse IsZipResultRow(pane, row) Then Return Nothing
-            path = row.FullPath
-            isFolder = row.IsFolder
-        Else
-            If pane.Contents Is Nothing OrElse index >= pane.Contents.Entries.Count Then Return Nothing
-            Dim entry As FileEntry = pane.Contents.Entries(index)
-            path = IO.Path.Combine(pane.Contents.Path, entry.Name)
-            isFolder = entry.IsDirectory
-        End If
-        If FolderPath.GetParent(path) Is Nothing Then Return Nothing
-        Return path
+        If Not pane.IsShowingResults AndAlso pane.Contents Is Nothing Then Return Nothing
+        Dim row As SelectionRow = SelectionRowAt(pane, index)
+        ' 検索結果の zip の中の項目は、名前を変えない（見出しの行は IsZipResultRow を見ずに外れる）
+        Dim isZipResult As Boolean = row IsNot Nothing AndAlso row.FromResults AndAlso Not row.IsHeader AndAlso IsZipResultRow(pane, pane.ResultRows(index))
+        Return SelectionTargets.RenameCandidate(row, isZipResult, isFolder)
     End Function
 
     ''' <summary>F2 で始めた編集だけを通す。名前は、拡張子の前までを選んだ状態にする（標準エクスプローラと同じ。02 §5.4）。</summary>

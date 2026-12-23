@@ -579,25 +579,17 @@ Partial Public Class ExplorerForm
     ''' <see cref="PaneFolder"/>）。
     ''' </summary>
     Private Function SelectedItemsForPin() As List(Of Tuple(Of String, Boolean))
-        Dim items As New List(Of Tuple(Of String, Boolean))()
-        ' ドライブの一覧では、選んでいる行のドライブ・共有（選んでいなければ空。一覧はフォルダではないので、表示中の場所に戻らない。02 §5.7。M4-270）
-        If ActivePane.IsShowingDrives Then Return SelectedDriveRoots(ActivePane).Select(Function(root) Tuple.Create(root, True)).ToList()
+        ' 決め方は Core の SelectionTargets（M4-353a）。ドライブの一覧では、選んでいる行のドライブ・共有（選んでいなければ空。一覧はフォルダではないので、
+        ' 表示中の場所に戻らない。02 §5.7。M4-270）
+        If ActivePane.IsShowingDrives Then Return SelectionTargets.PinItems(True, SelectedDriveRoots(ActivePane), Nothing, Nothing)
+        Dim rows As New List(Of SelectionRow)()
         For Each index As Integer In ActivePane.List.SelectedIndices
-            If ActivePane.IsShowingResults Then
-                If index < ActivePane.ResultRows.Count AndAlso ActivePane.ResultRows(index).Kind = Core.Search.SearchRowKind.Item Then
-                    items.Add(Tuple.Create(ActivePane.ResultRows(index).FullPath, ActivePane.ResultRows(index).IsFolder))
-                End If
-            ElseIf index < ActivePane.Contents.Entries.Count Then
-                Dim entry As FileEntry = ActivePane.Contents.Entries(index)
-                items.Add(Tuple.Create(IO.Path.Combine(ActivePane.Contents.Path, entry.Name), entry.IsDirectory))
-            End If
+            rows.Add(SelectionRowAt(ActivePane, index))
         Next
         Dim folder As String = PaneFolder(ActivePane)
-        ' タブを出し直している途中のドライブの一覧（行をまだ作っていない）も、表示中の場所に戻らない
-        If items.Count = 0 AndAlso Not ActivePane.IsShowingResults AndAlso Not String.IsNullOrEmpty(folder) AndAlso Not IsDriveListLocation(ActivePane) Then
-            items.Add(Tuple.Create(folder, True))
-        End If
-        Return items
+        ' タブを出し直している途中のドライブの一覧（行をまだ作っていない）も、表示中の場所に戻らない（結果の表示でも戻らない）
+        If ActivePane.IsShowingResults OrElse IsDriveListLocation(ActivePane) Then folder = Nothing
+        Return SelectionTargets.PinItems(False, Nothing, rows, folder)
     End Function
 
     ''' <summary>サイドバーで選んでいるグループ（グループの見出しか、その中のピン）。なければ Nothing（「未分類」に入れる）。</summary>
