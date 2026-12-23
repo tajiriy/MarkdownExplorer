@@ -149,12 +149,10 @@ Namespace Index
         Private _saver As Thread
         Private _busy As Integer
         Private _disposed As Integer
-        ' 保存は 1 本ずつ（定期の保存と終了時の保存が、同じ一時ファイルを書かないように）。前に保存した索引の版（-1 はまだ）
-        Private ReadOnly _saveGate As New Object()
-        Private _savedVersion As Long = -1
-        ' スナップショットに書くルートの情報の台帳（_snapshotRoots）を変えた回数（最終スキャン日時・設定のハッシュ・件数の更新、ルートの追加・外し）と、保存した時点の回数
+        ' スナップショットに書くルートの情報の台帳（_snapshotRoots）を変えた回数（最終スキャン日時・設定のハッシュ・件数の更新、ルートの追加・外し）
         Private _rootsRevision As Long
-        Private _savedRootsRevision As Long
+        ' スナップショットの保存と、保存したかの判定（M4-356b）
+        Private ReadOnly _snapshotSaver As SnapshotSaver
         ' 更新を止めている間に読み込んだスナップショットのルートの情報と状態（止めた状態を外すときに使う。M1-100）
         Private _heldRoots As IReadOnlyList(Of SnapshotRoot)
         Private _heldStatus As SnapshotLoadStatus
@@ -186,6 +184,14 @@ Namespace Index
             _checker = New RootConnectionChecker(options.AttributesReader, options.ConnectionTimeout)
             _scheduler = New RescanScheduler(_clock)
             _progressTracker = New ScanProgressTracker(_gate)
+            _snapshotSaver = New SnapshotSaver(options.SnapshotPath, _clock, _log, Function() Me.Store,
+                                               Function() HoldReason Is Nothing AndAlso Volatile.Read(_rootsWaiting) = 0,
+                                               Function()
+                                                   SyncLock _gate
+                                                       Return _snapshotRoots.Values.ToList()
+                                                   End SyncLock
+                                               End Function,
+                                               Function() Interlocked.Read(_rootsRevision))
         End Sub
 
         ''' <summary>スナップショットを読み込んで、検索できるようになった（作業のスレッドから起こす）。</summary>
@@ -718,7 +724,7 @@ Namespace Index
                     Interlocked.Increment(_rootsRevision)
                 Next
             End SyncLock
-            Interlocked.Exchange(_savedVersion, -1)
+            _snapshotSaver.ForgetSavedVersion()
             RaiseStatusChanged()
             QueueRescans(roots, ignoreBackoff:=True)
         End Sub
@@ -727,8 +733,6 @@ Namespace Index
         Friend Const MaxCorruptionRecoveries As Integer = 3
 
         Private _corruptionRecoveries As Integer
-        ' 読み込んだとき本体を捨てた（壊れていた）か、前の世代から始めたなら、最初の保存では壊れた本体を .bak に写さない（B-IX-15）
-        Private _mainSnapshotBroken As Integer
         ' ルートの直下が空で返ったので、項目を残しているルートのパス（_gate で守る。B-IX-16）
         Private ReadOnly _emptyKept As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
 
@@ -774,7 +778,7 @@ Namespace Index
             SyncLock _gate
                 _snapshotStatus = loaded.Status
             End SyncLock
-            If loaded.FromBackup OrElse loaded.Status = SnapshotLoadStatus.Discarded Then Volatile.Write(_mainSnapshotBroken, 1)
+            If loaded.FromBackup OrElse loaded.Status = SnapshotLoadStatus.Discarded Then _snapshotSaver.MarkMainBroken()
             Select Case loaded.Status
                 Case SnapshotLoadStatus.Loaded
                     _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "索引のスナップショットを読んだ{2}: {0} 件、{1:F0} ms",
@@ -791,7 +795,7 @@ Namespace Index
             ' 読み込んだスナップショットのままなら、保存しなくてよい（読めなかった・なかったときは、変わったものとして扱う）
             If loaded.Status = SnapshotLoadStatus.Loaded Then
                 ' 前の世代から読んだなら、本体は読めないままなので、変わったものとして扱う（次の保存で書き直す）
-                Interlocked.Exchange(_savedVersion, If(loaded.FromBackup, -1L, store.ContentVersion))
+                _snapshotSaver.MarkLoaded(If(loaded.FromBackup, -1L, store.ContentVersion))
                 ' 読み込みで作り直した一時的な配列の分を返す。検索できるようにする前に行う（起動後の検索の空打ちや最初の検索と重ならないように。04 §4.1）
                 CompactHeap("スナップショットの読み込みの後")
             End If
@@ -1475,65 +1479,22 @@ Namespace Index
         ''' <summary>前に保存した後に、索引が変わったか（読み込んだスナップショットのままなら False）。</summary>
         Public ReadOnly Property HasUnsavedChanges As Boolean
             Get
-                Dim store As IndexStore = Me.Store
-                ' 中身が変わったときと、ルートの情報（最終スキャン日時・設定のハッシュ）が変わったときだけ書く。変わらなかったまとまり（差分のない再スキャンなど）では書かない（B-IX-11）
-                Return store IsNot Nothing AndAlso (store.ContentVersion <> Interlocked.Read(_savedVersion) OrElse Interlocked.Read(_rootsRevision) <> Interlocked.Read(_savedRootsRevision))
+                Return _snapshotSaver.HasUnsavedChanges
             End Get
         End Property
 
         ''' <summary>
         ''' スナップショットを書く（04 §4.5、M1-58）。索引の読み取りのロックの中では一時ファイルへの書き出しまでにし、ディスクへの書き出しと置き換えは
         ''' ロックの外で行う（スキャン・変更監視の書き込みを長く待たせない）。保存は 1 本ずつ。書けなければ記録して False を返す。
-        ''' どのスレッドから呼んでもよい（UI スレッドからは呼ばない。大きな索引では数百 ms かかる）。
+        ''' どのスレッドから呼んでもよい（UI スレッドからは呼ばない。大きな索引では数百 ms かかる）。本体は <see cref="SnapshotSaver"/>。
         ''' </summary>
         Public Function SaveSnapshot() As Boolean
-            Dim store As IndexStore = Me.Store
-            If store Is Nothing Then Return False
-            ' 更新を止めている間は、読み込んだスナップショット（ルートの情報を含む）を上書きしない（M1-99a）
-            If HoldReason IsNot Nothing Then Return False
-            ' 使えなくなった索引は書かない（作り直しを待つ。B-IX-02）
-            If store.IsCorrupted Then Return False
-            ' 読み込むだけにしている間も上書きしない（ルートの情報をまだ持っていない。M2-57）
-            If Volatile.Read(_rootsWaiting) <> 0 Then Return False
-            SyncLock _saveGate
-                Dim roots As List(Of SnapshotRoot) = Nothing
-                Dim watch As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
-                Dim version As Long
-                Dim rootsRevision As Long
-                Dim locked As TimeSpan
-                Try
-                    store.ReadLong(
-                        Function(index)
-                            ' 版は書き込みのロックの中で進むので、読み取りのロックの中で取れば、書く中身と一致する
-                            version = store.ContentVersion
-                            rootsRevision = Interlocked.Read(_rootsRevision)
-                            ' ルートの情報も、読み取りのロックの中で写す（外で写すと、ロックを待つ間に更新されて、索引の中身と食い違ったスナップショットができる。
-                            ' 食い違うと、次の起動で全体を捨てることになる。B-IX-08）。_gate の中では索引に触れないので、この順で取ってよい
-                            SyncLock _gate
-                                roots = _snapshotRoots.Values.ToList()
-                            End SyncLock
-                            IndexSnapshot.WriteTemporary(index, roots, _options.SnapshotPath, _clock.Invoke())
-                            Return True
-                        End Function)
-                    locked = watch.Elapsed
-                    IndexSnapshot.Commit(_options.SnapshotPath, keepPreviousGeneration:=Volatile.Read(_mainSnapshotBroken) = 0)
-                Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
-                    _log.Write(LogLevel.Error, "索引のスナップショットを書けなかった: " & _options.SnapshotPath, ex)
-                    Return False
-                End Try
-                Interlocked.Exchange(_savedVersion, version)
-                Interlocked.Exchange(_savedRootsRevision, rootsRevision)
-                Volatile.Write(_mainSnapshotBroken, 0)
-                _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "索引のスナップショットを書いた: {0}（全体 {1:F0} ms、うちロックの中 {2:F0} ms）",
-                                                        _options.SnapshotPath, watch.Elapsed.TotalMilliseconds, locked.TotalMilliseconds))
-                Return True
-            End SyncLock
+            Return _snapshotSaver.Save()
         End Function
 
         ''' <summary>前に保存した後に索引が変わっていれば、スナップショットを書く（定期の保存・終了時の保存。M1-58）。書いたら True。</summary>
         Public Function SaveSnapshotIfChanged() As Boolean
-            If Not HasUnsavedChanges Then Return False
-            Return SaveSnapshot()
+            Return _snapshotSaver.SaveIfChanged()
         End Function
 
         ''' <summary>定期の保存（専用のスレッド。<see cref="IndexServiceOptions.SaveInterval"/> ごとに、変わっていれば保存する）。</summary>
