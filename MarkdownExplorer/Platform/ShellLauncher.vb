@@ -15,7 +15,7 @@ Namespace Platform
         End Sub
 
         <StructLayout(LayoutKind.Sequential, CharSet:=CharSet.Unicode)>
-        Private Structure SHELLEXECUTEINFO
+        Friend Structure SHELLEXECUTEINFO
             Public cbSize As Integer
             Public fMask As UInteger
             Public hwnd As IntPtr
@@ -34,9 +34,7 @@ Namespace Platform
         End Structure
 
         Private Const SEE_MASK_NOASYNC As UInteger = &H100UI
-        Private Const SEE_MASK_INVOKEIDLIST As UInteger = &HCUI
-        ''' <summary>確かめの窓・エラーの窓を出さない（単体テストが足す）。</summary>
-        Friend Const SEE_MASK_FLAG_NO_UI As UInteger = &H400UI
+        Friend Const SEE_MASK_INVOKEIDLIST As UInteger = &HCUI
         Private Const SW_SHOWNORMAL As Integer = 1
         Private Const ERROR_CANCELLED As Integer = 1223
 
@@ -95,25 +93,11 @@ Namespace Platform
         ''' ファイル・フォルダは、パスの文字列ではなく PIDL（<c>SHParseDisplayName</c>）で渡す（<c>SEE_MASK_INVOKEIDLIST</c>）。文字列で渡すと、
         ''' <c>ShellExecuteEx</c> は拡張子のないパスに <c>.cmd</c>・<c>.exe</c> などを足して探し、隣の同名の実行ファイルを走らせる
         ''' （<c>gradlew</c> と <c>gradlew.bat</c> など。S-02。M4-318）。URL（http・mailto・ms-settings）は、ファイルではないので文字列で渡す。
-        ''' extraMask は、単体テストが <c>SEE_MASK_FLAG_NO_UI</c> を足して、確かめの窓を出さずに呼ぶためのもの。
         ''' </summary>
-        Friend Shared Function Execute(target As String, directory As String, owner As IntPtr, Optional verb As String = Nothing, Optional extraMask As UInteger = 0UI) As Boolean
+        Private Shared Function Execute(target As String, directory As String, owner As IntPtr, Optional verb As String = Nothing) As Boolean
             Dim pidl As IntPtr = IntPtr.Zero
             Try
-                Dim info As New SHELLEXECUTEINFO With {
-                    .cbSize = Marshal.SizeOf(GetType(SHELLEXECUTEINFO)),
-                    .fMask = SEE_MASK_NOASYNC Or extraMask,
-                    .lpVerb = verb,
-                    .hwnd = owner,
-                    .lpDirectory = directory,
-                    .nShow = SW_SHOWNORMAL}
-                If IsUrl(target) Then
-                    info.lpFile = target
-                Else
-                    pidl = ParseToPidl(target)
-                    info.lpIDList = pidl
-                    info.fMask = info.fMask Or SEE_MASK_INVOKEIDLIST
-                End If
+                Dim info As SHELLEXECUTEINFO = Prepare(target, directory, owner, verb, pidl)
                 If ShellExecuteEx(info) Then Return True
                 Dim errorCode As Integer = Marshal.GetLastWin32Error()
                 If errorCode = ERROR_CANCELLED Then Return False
@@ -123,6 +107,29 @@ Namespace Platform
             Finally
                 ShellItemIds.Free(pidl)
             End Try
+        End Function
+
+        ''' <summary>
+        ''' <c>ShellExecuteEx</c> に渡す中身を作る（OS はまだ呼ばない）。ファイル・フォルダは PIDL（pidl に返す。呼び出し側が <see cref="ShellItemIds.Free"/> で解放する）、
+        ''' URL は文字列で入れる。単体テストは、ここまでを確かめる（<c>ShellExecuteEx</c> を呼ぶと、関連付けのないファイルでは OS の「アプリを選ぶ」の窓が
+        ''' 利用者の画面に出る。<c>SEE_MASK_FLAG_NO_UI</c> を付けても出るので、テストからは呼ばない）。
+        ''' </summary>
+        Friend Shared Function Prepare(target As String, directory As String, owner As IntPtr, verb As String, ByRef pidl As IntPtr) As SHELLEXECUTEINFO
+            Dim info As New SHELLEXECUTEINFO With {
+                .cbSize = Marshal.SizeOf(GetType(SHELLEXECUTEINFO)),
+                .fMask = SEE_MASK_NOASYNC,
+                .lpVerb = verb,
+                .hwnd = owner,
+                .lpDirectory = directory,
+                .nShow = SW_SHOWNORMAL}
+            If IsUrl(target) Then
+                info.lpFile = target
+            Else
+                pidl = ParseToPidl(target)
+                info.lpIDList = pidl
+                info.fMask = info.fMask Or SEE_MASK_INVOKEIDLIST
+            End If
+            Return info
         End Function
 
         ''' <summary>path の PIDL。作れなければ、HRESULT に対応する Win32 のエラー（ファイルがないなど）の <see cref="Win32Exception"/>（呼び出し側の「想定内」の扱いに合わせる）。</summary>
