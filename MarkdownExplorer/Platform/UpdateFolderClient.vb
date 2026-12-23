@@ -175,9 +175,9 @@ Friend NotInheritable Class UpdateFolderClient
         Dim succeeded As Boolean = False
         Try
             Dim expected As String = Await ReadSha256SideAsync(release.PackageFolder, release.PackageName, cancellation).ConfigureAwait(False)
-            Directory.CreateDirectory(Path.GetDirectoryName(partialFile))
+            Directory.CreateDirectory(LongPath.ToExtended(Path.GetDirectoryName(partialFile)))
             streams.Input = Await WithIdleTimeoutAsync(Function() _openFolderRead(source), "配布フォルダの zip を開けませんでした", cancellation).ConfigureAwait(False)
-            streams.Output = New FileStream(partialFile, FileMode.Create, FileAccess.Write, FileShare.None, BufferSize, FileOptions.Asynchronous)
+            streams.Output = New FileStream(LongPath.ToExtended(partialFile), FileMode.Create, FileAccess.Write, FileShare.None, BufferSize, FileOptions.Asynchronous)
             Dim actual As String = Await CopyStreamAsync(streams, release.PackageSize, "配布フォルダの zip が、確かめた後に変わりました", progress, cancellation).ConfigureAwait(False)
             Await WithTimeoutAsync(streams.CloseInBackground(), "配布フォルダの zip を閉じられませんでした", cancellation).ConfigureAwait(False)
             If expected Is Nothing Then
@@ -185,8 +185,8 @@ Friend NotInheritable Class UpdateFolderClient
             ElseIf Not String.Equals(expected, actual, StringComparison.Ordinal) Then
                 Throw New UpdateFolderException("配布フォルダの zip が壊れています（SHA-256 が合いません）")
             End If
-            If IO.File.Exists(file) Then IO.File.Delete(file)
-            IO.File.Move(partialFile, file)
+            If IO.File.Exists(LongPath.ToExtended(file)) Then IO.File.Delete(LongPath.ToExtended(file))
+            IO.File.Move(LongPath.ToExtended(partialFile), LongPath.ToExtended(file))
             succeeded = True
         Catch ex As Exception When cancellation.IsCancellationRequested
             Throw New OperationCanceledException("読み込みを取り消しました。", ex, cancellation)
@@ -272,8 +272,8 @@ Friend NotInheritable Class UpdateFolderClient
                 Await WithIdleTimeoutAsync(Function() WriteSmallFile(targets(1) & UpdateFolderPackages.PartialSuffix, bytes), "配布フォルダに書けませんでした", cancellation).ConfigureAwait(False)
             End If
             Dim zipPartial As String = targets(targets.Count - 1) & UpdateFolderPackages.PartialSuffix
-            Dim length As Long = New FileInfo(zipFile).Length
-            streams.Input = New FileStream(zipFile, FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize, FileOptions.Asynchronous Or FileOptions.SequentialScan)
+            Dim length As Long = New FileInfo(LongPath.ToExtended(zipFile)).Length
+            streams.Input = New FileStream(LongPath.ToExtended(zipFile), FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize, FileOptions.Asynchronous Or FileOptions.SequentialScan)
             streams.Output = Await WithIdleTimeoutAsync(Function() _openFolderWrite(zipPartial), "配布フォルダに書けませんでした", cancellation).ConfigureAwait(False)
             Dim copied As String = Await CopyStreamAsync(streams, length, "写す zip が途中で変わりました", progress, cancellation).ConfigureAwait(False)
             Await WithTimeoutAsync(streams.Output.FlushAsync(), "配布フォルダに書けませんでした", cancellation).ConfigureAwait(False)
@@ -466,7 +466,7 @@ Friend NotInheritable Class UpdateFolderClient
 
     Private Shared Sub TryDelete(path As String)
         Try
-            If IO.File.Exists(path) Then IO.File.Delete(path)
+            If IO.File.Exists(LongPath.ToExtended(path)) Then IO.File.Delete(LongPath.ToExtended(path))
         Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
             Log(Core.Logging.LogLevel.Warning, "書きかけのファイルを消せなかった: " & path & "（" & ex.Message & "）")
         End Try

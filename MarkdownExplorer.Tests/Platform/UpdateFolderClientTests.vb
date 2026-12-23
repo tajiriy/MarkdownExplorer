@@ -170,6 +170,33 @@ Public Class UpdateFolderClientTests
         CollectionAssert.AreEqual(zip, File.ReadAllBytes(copied))
     End Sub
 
+    ''' <summary>写す元の zip・写し先が 260 文字を超えるパスでも、写せる（配布フォルダへ写す・配布フォルダから写す。M4-376c）。</summary>
+    <TestMethod>
+    Public Sub CopiesWithLongPaths()
+        Dim name As String = "MarkdownExplorer-v0.9.7-win-x64.zip"
+        Dim zip As Byte() = Bytes(5000)
+        Dim sourceDir As String = LongFolder(_work)
+        Dim distDir As String = LongFolder(_dist)
+        Dim localDir As String = LongFolder(Path.Combine(_folder, "local"))
+        Dim source As String = Path.Combine(sourceDir, name)
+        File.WriteAllBytes(LongPath.ToExtended(source), zip)
+        Client().CopyOutAsync(source, Sha256Of(zip), "", New Version(0, 9, 7), distDir, Nothing, CancellationToken.None).Wait()
+        Dim release As ReleaseInfo = Check(Client(), distDir)
+        Dim copied As String = Path.Combine(localDir, name)
+        Client().CopyInAsync(release, copied, Nothing, CancellationToken.None).Wait()
+        CollectionAssert.AreEqual(zip, File.ReadAllBytes(LongPath.ToExtended(copied)))
+        Assert.AreEqual(0, Directory.GetFiles(LongPath.ToExtended(localDir), "*" & UpdateFolderPackages.PartialSuffix).Length, "書きかけを残さない")
+    End Sub
+
+    ''' <summary>baseFolder の下に、全体で 300 文字を超えるフォルダを作って返す。</summary>
+    Private Shared Function LongFolder(baseFolder As String) As String
+        Dim deep As String = baseFolder
+        While deep.Length < 300
+            deep = Path.Combine(deep, New String("e"c, 40))
+        End While
+        Directory.CreateDirectory(LongPath.ToExtended(deep))
+        Return deep
+    End Function
     ' ---- 配布フォルダから写す ----
 
     ''' <summary>写して、大きさと（あれば）.sha256 を確かめる。.sha256 は UTF-16 の BOM 付きでも読む。合わない・形が違う・大きさが変わったら止め、何も残さない。</summary>
