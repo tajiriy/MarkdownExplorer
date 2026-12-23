@@ -643,6 +643,45 @@ function Close-PopupMenus($Session) {
     }
 }
 
+function Open-RowFolder($Session, [string]$Name) {
+    # 一覧の行（フォルダ・zip）を選び、Enter のメッセージで中へ入る（アドレスバーを使わない）。題がその名前になるまで待つ
+    $list = Get-List $Session
+    Select-Row -Session $Session -List $list -Name $Name
+    Send-PostedKey -Handle $list -Key Enter
+    [void](Wait-Until -TimeoutMs 8000 -Message "題が「$Name」" -Condition { (Get-Title $Session).StartsWith($Name + ' - ') })
+    Start-Sleep -Milliseconds 300
+}
+
+function Invoke-PopupItem {
+    <#
+    .SYNOPSIS
+        Win32 のポップアップのメニュー（右クリックのメニュー）の項目を、メッセージのキー（↓ と Enter）で選ぶ（本物のマウス・キーを使わない。前面でなくても効く）。
+        ↓ を送るたびに、反転している項目（MenuEntry.Hilited）を読み、目当ての項目が反転したときだけ Enter を送る（違う項目を実行しない）。
+        Text は、ニーモニックの & とタブより後ろ（キーの表示）を除いた文字。項目がない・淡い・選べなかったときは、メニューを閉じて止める。
+    #>
+    param($Session, $Menu, [string]$Text)
+    $plain = { param($e) (($e.Text -replace '\t.*$', '') -replace '&', '') }
+    $items = @(Get-PopupMenuItems $Menu.Handle)
+    $target = @($items | Where-Object { (& $plain $_) -eq $Text })
+    if ($target.Count -eq 0) {
+        $names = ($items | Where-Object { $_.Text } | ForEach-Object { & $plain $_ }) -join '、'
+        Close-PopupMenus $Session
+        throw "メニューに「$Text」がない（$names）"
+    }
+    if ($target[0].Grayed) { Close-PopupMenus $Session; throw "メニューの「$Text」が選べない（淡い）" }
+    for ($i = 0; $i -le ($items.Count + 1); $i++) {
+        $now = @(Get-PopupMenuItems $Menu.Handle | Where-Object { $_.Hilited })
+        if ($now.Count -gt 0 -and $now[0].Index -eq $target[0].Index) {
+            Send-PostedKey -Handle $Menu.Handle -Key Enter
+            return
+        }
+        Send-PostedKey -Handle $Menu.Handle -Key Down
+        Start-Sleep -Milliseconds 80
+    }
+    Close-PopupMenus $Session
+    throw "メニューの「$Text」を、キーで選べなかった"
+}
+
 #endregion
 
 #region 確認用のファイル
@@ -2882,10 +2921,14 @@ function Invoke-DriveListGroup {
 #region 確かめ: 44 回目の要望（全体レビューの指摘の修正）で変えた動き（R44。07 §3 の #108・#125・#126）
 
 function Invoke-Review44Group {
-    Invoke-Group -Name 'R44' -Ids @('R44-01', 'R44-02', 'R44-03', 'R44-04') -Prepare {
+    Invoke-Group -Name 'R44' -Ids @('R44-01', 'R44-02', 'R44-03', 'R44-04', 'R44-05', 'R44-06', 'R44-07') -Prepare {
         param($ws)
         $f = $ws.FilesDir
         $base = Get-Date '2026-01-01 09:00'
+        # zip の圧縮・展開・中の削除に使うフォルダ（M4-359。07 §3 の #129）
+        Write-TextFile (Join-Path $f 'zipwork\pack\p1.md') "# p1`r`n`r`nzip に入れる文書。`r`n" $base
+        Write-TextFile (Join-Path $f 'zipwork\pack\sub\p2.md') "# p2`r`n" $base
+        Write-TextFile (Join-Path $f 'zipwork\keep.md') "# keep`r`n" $base
         # & を含む名前（ステータスバーのラベル。M4-326）
         Write-TextFile (Join-Path $f 'A&B\x&y.md') "# amp`r`n`r`n本文。`r`n" $base
         # 実行できる種類を含む zip（開く前の確かめ。M4-316）。走ると印のファイルを作る
@@ -2989,6 +3032,86 @@ function Invoke-Review44Group {
             Assert-True ($text -like '*.bat*') "確かめの文に本当の拡張子がない: $text"
             Assert-True (-not (Test-Path -LiteralPath (Join-Path $ws.WorkDir 'ran-from-zip.txt'))) 'run.bat が走った'
             "確かめ「$text」、ボタン $buttons"
+        }
+        Invoke-Step -Session $s -Id 'R44-05' -Item '#129 の 1' -What '右クリックの「ZIP ファイルに圧縮する」で zip ができ、作った zip の名前の編集が始まる（メニューはキーのメッセージで選ぶ）' -Body {
+            $work = Get-FixturePath $ws 'zipwork'
+            # 前の確かめ（zip の中）から、「上へ」で確認用のフォルダへ戻り、行の Enter で入る（深い場所ではパンくずが欄を埋めて、アドレスの入力に切り替えられない）
+            for ($i = 0; $i -lt 3 -and -not (Get-Title $s).StartsWith('files - '); $i++) {
+                Invoke-AccChild (Get-Ui $s).Nav '上へ'
+                Start-Sleep -Milliseconds 800
+            }
+            Open-RowFolder $s 'zipwork'
+            $list = Get-List $s
+            [void](Wait-ListNames -List $list -Expected @('pack', 'keep.md'))
+            Select-Row -Session $s -List $list -Name 'pack'
+            Select-Row -Session $s -List $list -Name 'pack' -Button Right
+            $menu = Wait-Until -Message '右クリックのメニュー' -Condition { @(Get-PopupMenus $s) | Select-Object -First 1 }
+            Start-Sleep -Milliseconds 300
+            Invoke-PopupItem -Session $s -Menu $menu -Text 'ZIP ファイルに圧縮する'
+            $edit = Wait-Until -TimeoutMs 10000 -Message '作った zip の名前の欄' -Condition { @(Find-ChildWindow -Parent ([IntPtr]$list) -Class 'Edit' -VisibleOnly) | Select-Object -First 1 }
+            $said = (@(Get-StatusTexts $s | Where-Object { $_ -match '作りました' }) -join ' ｜ ')
+            [void](Save-Shot -Name 'zip-created')
+            Send-PostedKey -Handle $edit.Handle -Key Esc
+            [void](Wait-Until -Message '名前の欄が閉じる' -Condition { @(Find-ChildWindow -Parent ([IntPtr]$list) -Class 'Edit' -VisibleOnly).Count -eq 0 })
+            $zip = Join-Path $work 'pack.zip'
+            Assert-True (Test-Path -LiteralPath $zip) 'pack.zip ができていない'
+            Assert-True ($said -like '*pack.zip*') "「作りました」の知らせがない: $said"
+            $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+            try { $entries = @($archive.Entries | ForEach-Object { $_.FullName } | Sort-Object) } finally { $archive.Dispose() }
+            foreach ($expected in @('pack/p1.md', 'pack/sub/p2.md')) { Assert-True ($entries -contains $expected) "zip に $expected がない（$($entries -join '、')）" }
+            $left = @(Get-ChildItem -LiteralPath $work -Force | Where-Object { $_.Name -like '*.tmp' -or $_.Name -like '*.bak' } | ForEach-Object { $_.Name })
+            Assert-Equal 0 $left.Count "書きかけのファイル（$($left -join '、')）"
+            [void](Wait-ListNames -List $list -Expected @('pack.zip') -Contains)
+            "知らせ「$said」、zip の中: $($entries -join '、')"
+        }
+        Invoke-Step -Session $s -Id 'R44-06' -Item '#129 の 2' -What '右クリックの「すべて展開」で、zip の名前のフォルダ（あれば (2)）に取り出す' -Body {
+            $work = Get-FixturePath $ws 'zipwork'
+            $list = Get-List $s
+            Select-Row -Session $s -List $list -Name 'pack.zip'
+            Select-Row -Session $s -List $list -Name 'pack.zip' -Button Right
+            $menu = Wait-Until -Message '右クリックのメニュー' -Condition { @(Get-PopupMenus $s) | Select-Object -First 1 }
+            Start-Sleep -Milliseconds 300
+            Invoke-PopupItem -Session $s -Menu $menu -Text 'すべて展開'
+            $said = Wait-Until -TimeoutMs 15000 -Message '展開の知らせ' -Condition {
+                $t = @(Get-StatusTexts $s | Where-Object { $_ -match '展開しました|展開できません|展開しません|取り消しました' })
+                if ($t.Count -gt 0) { return ($t -join ' ｜ ') }
+                return $null
+            }
+            [void](Save-Shot -Name 'zip-extracted')
+            Assert-True ($said -like '*に展開しました*') "展開の知らせが違う: $said"
+            $out = Join-Path $work 'pack (2)\pack'
+            foreach ($relative in @('p1.md', 'sub\p2.md')) {
+                $copy = Join-Path $out $relative
+                Assert-True (Test-Path -LiteralPath $copy) "取り出した $relative がない"
+                Assert-Equal (Get-FileHashText (Join-Path $work ('pack\' + $relative))) (Get-FileHashText $copy) "取り出した $relative の中身"
+            }
+            [void](Wait-ListNames -List $list -Expected @('pack (2)') -Contains)
+            "知らせ「$said」"
+        }
+        Invoke-Step -Session $s -Id 'R44-07' -Item '#129 の 5' -What 'zip の中の項目の Delete は、確かめてから zip を書き直す（既定は「いいえ」。「はい」で消え、一覧が読み直される。書きかけが残らない）' -Body {
+            $work = Get-FixturePath $ws 'zipwork'
+            $zip = Join-Path $work 'pack.zip'
+            Open-RowFolder $s 'pack.zip'
+            Open-RowFolder $s 'pack'
+            $list = Get-List $s
+            [void](Wait-ListNames -List $list -Expected @('sub', 'p1.md'))
+            Select-Row -Session $s -List $list -Name 'p1.md'
+            Send-PostedKey -Handle $list -Key Delete
+            $box = Wait-Until -TimeoutMs 8000 -Message '削除の確かめの窓' -Condition { @(Get-MessageBox -Session $s) | Select-Object -First 1 }
+            $text = $box.Text
+            Close-MessageBox -Session $s -ButtonId 6
+            [void](Wait-ListNames -List $list -Expected @('sub') -TimeoutMs 15000)
+            $said = (@(Get-StatusTexts $s | Where-Object { $_ -match '削除' }) -join ' ｜ ')
+            [void](Save-Shot -Name 'zip-deleted')
+            Assert-True ($text -like '*zip の中から*p1.md*元に戻せません*') "確かめの文が違う: $text"
+            Assert-True ($said -like '*を zip の中から削除しました*') "削除の知らせが違う: $said"
+            $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+            try { $entries = @($archive.Entries | ForEach-Object { $_.FullName } | Sort-Object) } finally { $archive.Dispose() }
+            Assert-True ($entries -notcontains 'pack/p1.md') "zip に pack/p1.md が残っている（$($entries -join '、')）"
+            Assert-True ($entries -contains 'pack/sub/p2.md') "zip から pack/sub/p2.md が消えた（$($entries -join '、')）"
+            $left = @(Get-ChildItem -LiteralPath $work -Force | Where-Object { $_.Name -like '*.tmp' -or $_.Name -like '*.bak' } | ForEach-Object { $_.Name })
+            Assert-Equal 0 $left.Count "書きかけ・控えのファイル（$($left -join '、')）"
+            "確かめ「$text」→ はい → 知らせ「$said」、zip の中: $($entries -join '、')"
         }
         # ジャンクションは、確認用のフォルダを消す前に外す（リンクだけを消す。先の中身は確認用のフォルダの中）
         try { [IO.Directory]::Delete((Get-FixturePath $ws 'pics\imgj'), $false) } catch { Write-Warning "ジャンクションを外せなかった: $($_.Exception.Message)" }

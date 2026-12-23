@@ -75,7 +75,7 @@ namespace MdxAppCheck
 {
     public class MenuEntry
     {
-        public int Index; public string Text; public bool Grayed; public bool Checked; public IntPtr SubMenu;
+        public int Index; public string Text; public bool Grayed; public bool Checked; public bool Hilited; public IntPtr SubMenu;
         public int Left; public int Top; public int Right; public int Bottom;
         public override string ToString() { return Index + ":" + Text; }
     }
@@ -115,6 +115,8 @@ namespace MdxAppCheck
                 uint state = GetMenuState(menu, (uint)i, 0x400);
                 e.Grayed = (state & 0x3) != 0;
                 e.Checked = (state & 0x8) != 0;
+                // 反転している（キーやマウスで今選ばれている）項目（MF_HILITE）
+                e.Hilited = (state & 0x80) != 0;
                 e.SubMenu = GetSubMenu(menu, i);
                 RECT r;
                 if (GetMenuItemRect(IntPtr.Zero, menu, (uint)i, out r)) { e.Left = r.Left; e.Top = r.Top; e.Right = r.Right; e.Bottom = r.Bottom; }
@@ -2034,7 +2036,7 @@ function Invoke-MsaaChild {
 function Get-PopupMenuItems {
     <#
     .SYNOPSIS
-        Win32 のポップアップのメニューの窓（クラス #32768。Get-AppWindow -Class '#32768'）の項目（MenuEntry: Text・Grayed・Checked・SubMenu・画面の位置）。
+        Win32 のポップアップのメニューの窓（クラス #32768。Get-AppWindow -Class '#32768'）の項目（MenuEntry: Text・Grayed・Checked・Hilited〔今選ばれている〕・SubMenu・画面の位置）。
         WinForms の ContextMenuStrip ではなく、OS 標準の右クリックメニューやタブ・ペインのメニューに使う。
     #>
     param([Parameter(Mandatory)]$Handle)
