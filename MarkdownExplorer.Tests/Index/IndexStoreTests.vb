@@ -180,26 +180,31 @@ Public Class IndexStoreTests
                             Return index.Count
                         End Function)
                 End Function)
-            Assert.IsTrue(inLong.Wait(Timeout))
-            Dim write As Task = store.Submit(Sub(index) index.Add(0, "late.md", EntryFlags.None, 0US, 0, 0))
-            ' 否定の確認（まだ起きていないこと）
-            Await Task.Delay(200)
-            Assert.IsFalse(write.IsCompleted, "長い読み取りの間、書き込みは進まない")
-            ' 書き込みが待っていても、ふつうの読み取りはすぐ通る
-            Dim quick As Task(Of Integer) = Task.Run(Function() store.Read(Function(index) index.Count))
-            Assert.IsTrue(quick.Wait(TimeSpan.FromSeconds(5)), "書き込みの後ろで待たされた")
-            Assert.AreEqual(1, quick.Result)
-            finishLong.Set()
-            Assert.AreEqual(1, Await longRead, "長い読み取りは、書き込みの前の索引を見る")
-            Await write
-            Assert.AreEqual(2, store.Read(Function(index) index.Count))
-            ' 失敗しても門は開く
-            Dim failing As Func(Of NameIndex, Integer) =
-                Function(index)
-                    Throw New InvalidOperationException("失敗")
-                End Function
-            Assert.ThrowsExactly(Of InvalidOperationException)(Sub() store.ReadLong(failing))
-            Await store.Submit(Sub(index) index.Add(0, "after.md", EntryFlags.None, 0US, 0, 0))
+            ' 失敗したときも、長い読み取りを終わらせる（Dispose が書き込みのスレッドを待って固まらないように）
+            Try
+                Assert.IsTrue(inLong.Wait(Timeout))
+                Dim write As Task = store.Submit(Sub(index) index.Add(0, "late.md", EntryFlags.None, 0US, 0, 0))
+                ' 否定の確認（まだ起きていないこと）
+                Await Task.Delay(200)
+                Assert.IsFalse(write.IsCompleted, "長い読み取りの間、書き込みは進まない")
+                ' 書き込みが待っていても、ふつうの読み取りはすぐ通る
+                Dim quick As Task(Of Integer) = Task.Run(Function() store.Read(Function(index) index.Count))
+                Assert.IsTrue(quick.Wait(TimeSpan.FromSeconds(5)), "書き込みの後ろで待たされた")
+                Assert.AreEqual(1, quick.Result)
+                finishLong.Set()
+                Assert.AreEqual(1, Await longRead, "長い読み取りは、書き込みの前の索引を見る")
+                Await write
+                Assert.AreEqual(2, store.Read(Function(index) index.Count))
+                ' 失敗しても門は開く
+                Dim failing As Func(Of NameIndex, Integer) =
+                    Function(index)
+                        Throw New InvalidOperationException("失敗")
+                    End Function
+                Assert.ThrowsExactly(Of InvalidOperationException)(Sub() store.ReadLong(failing))
+                Await store.Submit(Sub(index) index.Add(0, "after.md", EntryFlags.None, 0US, 0, 0))
+            Finally
+                finishLong.Set()
+            End Try
             inLong.Dispose()
             finishLong.Dispose()
         End Using
