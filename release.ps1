@@ -220,7 +220,7 @@ if ($build.Code -ne 0) {
     Fail ("ビルドまたは単体テストに失敗しました（終了コード $($build.Code)）。出力: $($build.Log)`n" +
         "  ※ MSB3027 / MSB3021（exe のロック）なら、起動中の $appName を終了してから再実行してください。")
 }
-# build.ps1 が出す「MDX-SKIPPED=n」の行を読む。スキップがあれば（結論の出ない性能テストなど）、
+# build.ps1 が出す「MDX-SKIPPED=n」の行を読む。スキップがあれば（結論を出さなかったテスト）、
 # -SkipPerformanceTests を付けていない限り中止する。行が読めないときも中止する（見逃さないため）
 if (-not $SkipTests) {
     # 日本語の行は人向け。機械が読むのは ASCII だけの行 MDX-SKIPPED=n（出力の中から探す。最後の行が何であるかには頼らない）
@@ -233,8 +233,8 @@ if (-not $SkipTests) {
         FailOrWarn "build.ps1 の出力から、テストのスキップの件数（MDX-SKIPPED=n の行）を読めませんでした。出力: $($build.Log)"
     }
     elseif ([int]$skipMatch.Groups[1].Value -gt 0 -and -not $SkipPerformanceTests) {
-        FailOrWarn ("テストが $($skipMatch.Groups[1].Value) 件スキップされました（テストと同じ見分けの $appName が起動中だと、メモリの性能テストは結論を出しません。Release では利用者のアプリも同じ見分けです）。" +
-            "アプリを閉じてやり直してください。性能テストを省くと決めたときだけ -SkipPerformanceTests を付けます。出力: $($build.Log)")
+        FailOrWarn ("テストが $($skipMatch.Groups[1].Value) 件スキップされました（結論を出さなかったテストがあります）。" +
+            "build.ps1 の出力でテストの名前とわけを確かめて、やり直してください。性能テストを省くと決めたときだけ -SkipPerformanceTests を付けます。出力: $($build.Log)")
     }
 }
 

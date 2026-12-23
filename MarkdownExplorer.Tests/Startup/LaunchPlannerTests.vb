@@ -28,6 +28,10 @@ Public Class LaunchPlannerTests
         Assert.IsFalse(LaunchPlanner.Decide(Parse("--new-window"), False, 1, 0).ReuseExplorer)
     End Sub
 
+    ''' <summary>
+    ''' 診断用のコマンドは、2 つ目の起動では記録だけにする。先頭が --diag- の起動は単一インスタンスの判定を通らない（M4-378）ので、これは、古い版の exe から渡ってきたときと、
+    ''' 先頭以外に --diag- がある起動のための規則。
+    ''' </summary>
     <TestMethod>
     Public Sub Diagnostics_OnlyFirstLaunchActs()
         Dim diag As LaunchRequest = Parse("--diag-scan", "C:\")

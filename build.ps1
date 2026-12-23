@@ -165,11 +165,11 @@ try {
 }
 if ($vstestExit -ne 0) { Fail "単体テストに失敗しました（終了コード $vstestExit）" }
 if ($total -lt 1) { Fail "単体テストが 1 件も実行されませんでした（テストのアダプターが読み込めていない可能性があります）" }
-# スキップ（結論を出さなかった性能テストなど）は、ここでは失敗にしないが、見落とさないよう知らせる。
+# スキップ（結論を出さなかったテスト）は、ここでは失敗にしないが、見落とさないよう知らせる。
 # 人向けの行「スキップ n 件」と、機械が読む行 MDX-SKIPPED=n を出す（release.ps1 が後者を読み、スキップがあれば中止する）
 if ($notExecuted -gt 0) {
     Write-Host ""
-    Write-Host "警告: スキップしたテストがあります（テストと同じ見分けの MarkdownExplorer が起動中だと、メモリの性能テストは測りません。Release のテストでは利用者のアプリも同じ見分けです）。" -ForegroundColor Yellow
+    Write-Host "警告: スキップしたテストがあります（結論を出さなかったテスト。ジャンクション・シンボリックリンクを作れない環境の ShareLeaveCheckTests など）。-Detailed で名前を確かめてください。" -ForegroundColor Yellow
 }
 Write-Host "スキップ $notExecuted 件"
 # 機械が読む行（ASCII だけ。release.ps1 が出力の中から探す）
