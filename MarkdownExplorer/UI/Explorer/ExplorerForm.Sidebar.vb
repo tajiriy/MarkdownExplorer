@@ -1714,7 +1714,6 @@ Partial Public Class ExplorerForm
     Private Sub MergeSidebarFolders(node As TreeNode, folder As String, read As SidebarFolderRead, Optional keepMarks As Boolean = False)
         Dim names As List(Of String) = read.Names
         Dim hasSubfolders As Boolean?() = read.HasSubfolders
-        Dim wanted As New HashSet(Of String)(names, StringComparer.OrdinalIgnoreCase)
         ' 開閉の印を出すか（サブフォルダがある・調べ切れなかった。M4-36）
         Dim expandable As Func(Of Integer, Boolean) = Function(k) Not hasSubfolders(k).HasValue OrElse hasSubfolders(k).Value
         ' フォルダのアイコン（まだ取っていなければ空の絵で並べ、取れたら SetSidebarIcon がツリーのフォルダの項目すべてに付ける）
@@ -1725,13 +1724,16 @@ Partial Public Class ExplorerForm
         _sidebarTips?.Hide()
         SidebarTree.BeginUpdate()
         Try
-            ' なくなったフォルダと仮の行を除く（残った項目は動かさないので、開いた下を保つ）
-            For i As Integer = node.Nodes.Count - 1 To 0 Step -1
+            ' 差分の計算は Core の FolderChildrenDiff（M4-353d）。なくなったフォルダと仮の行を除く（残った項目は動かさないので、開いた下を保つ）
+            Dim current As New List(Of FolderChild)(node.Nodes.Count)
+            For Each child As TreeNode In node.Nodes
+                current.Add(New FolderChild(child.Text, TypeOf child.Tag Is String))
+            Next
+            Dim diff As FolderChildrenDiff = FolderChildrenDiff.Compute(current, names)
+            For Each i As Integer In diff.RemoveIndices
                 Dim child As TreeNode = node.Nodes(i)
-                If TypeOf child.Tag IsNot String OrElse Not wanted.Contains(child.Text) Then
-                    _linkFolderNodes.Remove(child)
-                    node.Nodes.RemoveAt(i)
-                End If
+                _linkFolderNodes.Remove(child)
+                node.Nodes.RemoveAt(i)
             Next
             If node.Nodes.Count = 0 Then
                 ' 残った項目がない（初めて開いた・読めなかった後）: まとめて足す（1 つずつ足すより速い。数万のフォルダのため。M4-35a）
@@ -1744,24 +1746,25 @@ Partial Public Class ExplorerForm
                 If children.Length > 0 Then firstNew = children(0)
                 Return
             End If
-            ' 残った項目を名前で引く（大文字小文字だけ違う名前が 2 つあれば、最初のもの）
-            Dim existing As New Dictionary(Of String, TreeNode)(StringComparer.OrdinalIgnoreCase)
+            ' 残った項目（除いた後の並び。大文字小文字だけ違う名前が 2 つあれば、最初のものが使われる）
+            Dim remaining As New List(Of TreeNode)(node.Nodes.Count)
             For Each child As TreeNode In node.Nodes
-                If Not existing.ContainsKey(child.Text) Then existing.Add(child.Text, child)
+                remaining.Add(child)
             Next
             ' 読んだ順に並べる（残った項目を使い、なければ作る。並びが同じなら動かさない）
             For k As Integer = 0 To names.Count - 1
                 Dim path As String = IO.Path.Combine(folder, names(k))
                 Dim child As TreeNode = Nothing
-                If existing.TryGetValue(names(k), child) Then
-                    existing.Remove(names(k))
-                    If Not String.Equals(child.Text, names(k), StringComparison.Ordinal) Then
+                Dim stepAt As FolderChildStep = diff.Steps(k)
+                If stepAt.ExistingIndex >= 0 Then
+                    child = remaining(stepAt.ExistingIndex)
+                    If stepAt.Rename Then
                         ' 大文字小文字だけ変わった
                         child.Text = names(k)
                         child.Tag = path
                         child.ToolTipText = path
                     End If
-                    If k >= node.Nodes.Count OrElse node.Nodes(k) IsNot child Then
+                    If stepAt.Move Then
                         child.Remove()
                         node.Nodes.Insert(k, child)
                     End If
