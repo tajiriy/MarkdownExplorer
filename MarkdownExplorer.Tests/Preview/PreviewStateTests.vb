@@ -78,6 +78,29 @@ Public Class PreviewStateTests
     End Sub
 
     <TestMethod>
+    Public Sub BeginSelectionForgetsShownTargetAfterStaleComplete()
+        ' 渡した後に版が進み、古い版の「出し終えた」が届いても、出し終えたことにはならない。次に選ぶと、出していないことにする（B-EX-01）
+        Dim state As New PreviewState()
+        Dim first As PreviewTarget = Item("C:\a.md")
+        Dim version As Integer = state.BeginSelection(first)
+        state.Hand(first, version)
+        state.Advance()
+        state.Complete(version)
+        state.BeginSelection(Item("C:\b.md"))
+        Assert.IsNull(state.ShownTarget)
+    End Sub
+
+    <TestMethod>
+    Public Sub BeginSelectionKeepsShownTargetWhenNothingWasHanded()
+        ' 何も渡していない（出し終わりを待っていない）ときは、出した項目の覚えを消さない
+        Dim state As New PreviewState()
+        Dim shown As PreviewTarget = Item("C:\a.md")
+        state.ShownTarget = shown
+        state.BeginSelection(Item("C:\b.md"))
+        Assert.AreSame(shown, state.ShownTarget)
+    End Sub
+
+    <TestMethod>
     Public Sub ShowSerialAdvances()
         Dim state As New PreviewState()
         Dim before As Integer = state.ShowSerial
