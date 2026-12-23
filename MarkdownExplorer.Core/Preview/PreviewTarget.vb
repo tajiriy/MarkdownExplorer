@@ -88,7 +88,7 @@ Namespace Preview
             Dim kind As PreviewKind = PreviewKind.Other
             If isFolder Then
                 kind = PreviewKind.Folder
-            ElseIf HasExtension(path, markdownExtensions) Then
+            ElseIf MarkdownExtensionRules.HasLastExtension(path, markdownExtensions) Then
                 kind = PreviewKind.Markdown
             ElseIf HasExtension(path, textExtensions) Then
                 kind = PreviewKind.Text

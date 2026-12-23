@@ -42,7 +42,7 @@ Namespace Viewer
             If usage Is Nothing Then Throw New ArgumentNullException(NameOf(usage))
             If recent Is Nothing Then Throw New ArgumentNullException(NameOf(recent))
             Dim extensions As String() = If(markdownExtensions, Enumerable.Empty(Of String)()).Where(Function(extension) Not String.IsNullOrEmpty(extension)).ToArray()
-            Dim isMarkdown As Func(Of String, Boolean) = Function(path) Not String.IsNullOrEmpty(path) AndAlso extensions.Any(Function(extension) path.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+            Dim isMarkdown As Func(Of String, Boolean) = Function(path) Not String.IsNullOrEmpty(path) AndAlso FileSystem.MarkdownExtensionRules.EndsWithAny(path, extensions)
             Dim frequent As List(Of UsageEntry) = usage.GetTop(Integer.MaxValue, UsageKind.Files).Where(Function(entry) isMarkdown(entry.Path)).ToList()
             Dim latest As List(Of RecentEntry) = recent.GetLatest(Integer.MaxValue).Where(Function(entry) Not entry.IsFolder AndAlso isMarkdown(entry.Path)).ToList()
             Dim frequentPaths As IEnumerable(Of Tuple(Of String, String))
@@ -69,7 +69,7 @@ Namespace Viewer
             For Each item As Tuple(Of String, String) In paths
                 If candidates.Count >= maxCount Then Return
                 Dim path As String = item.Item1
-                If String.IsNullOrEmpty(path) OrElse Not extensions.Any(Function(extension) path.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) Then Continue For
+                If String.IsNullOrEmpty(path) OrElse Not FileSystem.MarkdownExtensionRules.EndsWithAny(path, extensions) Then Continue For
                 If Not shown.Add(AppDatabase.PathKey(path)) Then Continue For
                 candidates.Add(New CandidatePath(path, False, section, item.Item2))
             Next

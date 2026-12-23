@@ -173,7 +173,7 @@ Namespace Startup
 
         Private Shared Function IsMarkdown(path As String, extensions As IEnumerable(Of String)) As Boolean
             If extensions Is Nothing Then Return False
-            Return extensions.Any(Function(extension) Not String.IsNullOrEmpty(extension) AndAlso path.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+            Return MarkdownExtensionRules.EndsWithAny(path, extensions)
         End Function
 
     End Class

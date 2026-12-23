@@ -246,7 +246,7 @@ Namespace Archives
                 For Each child As Node In pending.Pop().Children.Values
                     If child.IsDirectory Then
                         pending.Push(child)
-                    ElseIf suffixes.Any(Function(suffix) child.Name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) Then
+                    ElseIf FileSystem.MarkdownExtensionRules.EndsWithAny(child.Name, suffixes) Then
                         Return True
                     End If
                 Next

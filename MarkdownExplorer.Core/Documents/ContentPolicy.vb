@@ -214,11 +214,7 @@
         ''' </summary>
         Public Shared Function DecideLocalLink(path As String, isDirectory As Boolean, markdownExtensions As IEnumerable(Of String)) As LocalLinkAction
             If isDirectory Then Return LocalLinkAction.OpenFolder
-            Dim extension As String = ExtensionOf(path)
-            If extension IsNot Nothing AndAlso markdownExtensions IsNot Nothing AndAlso
-                markdownExtensions.Any(Function(candidate) String.Equals(candidate, extension, StringComparison.OrdinalIgnoreCase)) Then
-                Return LocalLinkAction.OpenMarkdown
-            End If
+            If FileSystem.MarkdownExtensionRules.HasLastExtension(path, markdownExtensions) Then Return LocalLinkAction.OpenMarkdown
             Return LocalLinkAction.RevealFile
         End Function
 
