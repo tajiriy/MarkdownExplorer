@@ -136,6 +136,7 @@ Public Class FileLogTests
         StringAssert.Contains(text, "上限")
         Assert.IsFalse(text.Contains("記録 19 "), "上限の後は捨てる")
         StringAssert.Contains(text, "エラーは残す")
+        StringAssert.Contains(text, "件を捨てた")
         StringAssert.Contains(File.ReadAllText(Path.Combine(_folder, "2026-12-03.log")), "次の日")
         Assert.IsTrue(New FileInfo(Path.Combine(_folder, "2026-12-02.log")).Length < 2500)
     End Sub

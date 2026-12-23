@@ -180,21 +180,35 @@ Namespace Logging
             Dim currentDate As String = Nothing
             Dim stream As StreamWriter = Nothing
             Try
-                For Each item As LogItem In _queue.GetConsumingEnumerable()
+                Dim item As LogItem = Nothing
+                While Not _queue.IsCompleted
+                    ' 5 秒、次の記録が来なければ、同じ記録のまとめを書いて出す（続いている間は書かれず、いつまでも見えないのを避ける）
+                    If Not _queue.TryTake(item, IdleFlushMilliseconds) Then
+                        Try
+                            If stream IsNot Nothing AndAlso _repeats > 0 Then
+                                WriteRepeatNote(stream)
+                                stream.Flush()
+                            End If
+                        Catch ex As Exception
+                            Diagnostics.Debug.WriteLine("FileLog: まとめを書けなかった: " & ex.Message)
+                        End Try
+                        Continue While
+                    End If
                     Try
                         ' 同じ日の同じ記録が続いたら、数えるだけ
                         If item.FileDate = currentDate AndAlso item.Key = _lastKey AndAlso stream IsNot Nothing Then
                             _repeats += 1
-                            Continue For
+                            Continue While
                         End If
                         ' 続いた回数を書く（今のファイルに。日付が変わるときも、前の日のファイルに書き終えてから切り替える）
-                        If _repeats > 0 AndAlso stream IsNot Nothing Then
-                            WriteLine(stream, String.Format(CultureInfo.InvariantCulture, "（直前の記録と同じものが、さらに {0} 回続いた）", _repeats), LogLevel.Info)
-                        End If
-                        _repeats = 0
+                        If stream IsNot Nothing Then WriteRepeatNote(stream)
                         _lastKey = Nothing
                         If item.FileDate <> currentDate Then
-                            If stream IsNot Nothing Then stream.Dispose()
+                            ' 日が変わるときは、上限で捨てた件数も、前の日のファイルに書く
+                            If stream IsNot Nothing Then
+                                WriteDroppedNote(stream)
+                                stream.Dispose()
+                            End If
                             stream = Nothing
                             Directory.CreateDirectory(_folder)
                             Dim fileStream As New FileStream(Path.Combine(_folder, item.FileDate & FileExtension), FileMode.Append, FileAccess.Write, FileShare.ReadWrite Or FileShare.Delete)
@@ -230,17 +244,37 @@ Namespace Logging
                     Finally
                         Interlocked.Decrement(_pending)
                     End Try
-                Next
+                End While
             Finally
                 If stream IsNot Nothing Then
                     Try
-                        If _repeats > 0 Then WriteLine(stream, String.Format(CultureInfo.InvariantCulture, "（直前の記録と同じものが、さらに {0} 回続いた）", _repeats), LogLevel.Info)
+                        WriteRepeatNote(stream)
+                        WriteDroppedNote(stream)
                     Catch ex As Exception
                         Diagnostics.Debug.WriteLine("FileLog: 最後の行を書けなかった: " & ex.Message)
                     End Try
                     stream.Dispose()
                 End If
             End Try
+        End Sub
+
+        ''' <summary>次の記録が来ないときに、同じ記録のまとめを出すまでの時間（ミリ秒）。</summary>
+        Private Const IdleFlushMilliseconds As Integer = 5000
+
+        ''' <summary>続いた同じ記録の回数を 1 行で書く（なければ何もしない）。</summary>
+        Private Sub WriteRepeatNote(stream As StreamWriter)
+            If _repeats = 0 Then Return
+            Dim count As Integer = _repeats
+            _repeats = 0
+            WriteLine(stream, String.Format(CultureInfo.InvariantCulture, "（直前の記録と同じものが、さらに {0} 回続いた）", count), LogLevel.Info)
+        End Sub
+
+        ''' <summary>上限で捨てた件数を 1 行で書く（エラーの枠の中で書く。なければ何もしない）。</summary>
+        Private Sub WriteDroppedNote(stream As StreamWriter)
+            If _droppedForSize = 0 Then Return
+            Dim count As Integer = _droppedForSize
+            _droppedForSize = 0
+            WriteLine(stream, String.Format(CultureInfo.InvariantCulture, "（上限のため、{0} 件を捨てた）", count), LogLevel.Error)
         End Sub
 
         ''' <summary>
