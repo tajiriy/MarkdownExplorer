@@ -1161,8 +1161,16 @@ Partial Class ExplorerForm
             Dim reader As New FileAttributesReader()
             ' 表示の上限（設定。UI スレッドで読む〔最初の Await の前〕。M3-38）
             Dim limit As Long = AppServices.Settings.Preview.DisplayLimitBytes
+            ' リンクを通ってほかの共有へ出る README は自動では読まない（関所の中で、属性を読む前に確かめる。04 §7.1。M4-288）
+            Dim folder As String = IO.Path.GetDirectoryName(readmePath)
+            Dim shareCheck As New ShareLeaveCheck(New ReparseLinkProbe(), AddressOf ReparseLinkProbe.IsNetworkLocation)
             Dim result As GateResult(Of DocumentRead) =
-                Await AppServices.PreviewReads.RunAsync(readmePath, Function() DocumentReader.Read(readmePath, reader, limit, allowCloudDownload:=False))
+                Await AppServices.PreviewReads.RunAsync(readmePath, Function() If(shareCheck.LeavesToAnotherShare(folder, readmePath), Nothing,
+                                                                                  DocumentReader.Read(readmePath, reader, limit, allowCloudDownload:=False)))
+            If result.Outcome = GateOutcome.Completed AndAlso result.Value Is Nothing Then
+                AppServices.Log.Write(LogLevel.Info, "プレビューで README を読まなかった（ほかの共有へ出る）: " & readmePath)
+                Return Nothing
+            End If
             If result.Outcome <> GateOutcome.Completed OrElse result.Value.Kind <> DocumentReadKind.Read Then Return Nothing
             ' 空・空白だけの README は出さない（中身の一覧にする）
             If Not FolderPreview.ShowsReadme(result.Value.Text) Then Return Nothing

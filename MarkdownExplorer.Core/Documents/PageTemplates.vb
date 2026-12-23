@@ -44,6 +44,13 @@
             Return False
         End Function
 
+        ''' <summary>uri が、外部の画像を読み込むテンプレート（コンパクトを含む）の URI か（ホストの既定拒否が、いま表示しているページの種類を知るのに使う。M4-289）。</summary>
+        Public Shared Function IsExternalImagesTemplateUri(uri As String) As Boolean
+            If String.IsNullOrEmpty(uri) Then Return False
+            Return String.Equals(uri, UriFor(True), StringComparison.OrdinalIgnoreCase) OrElse
+                String.Equals(uri, UriFor(True, compact:=True), StringComparison.OrdinalIgnoreCase)
+        End Function
+
     End Class
 
 End Namespace

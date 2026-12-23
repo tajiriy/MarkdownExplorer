@@ -17,6 +17,8 @@ Namespace Documents
         NotFile
         ''' <summary>今は読まない（zip がクラウドのみ・zip を書き直している。M4-108）。<see cref="ServedFile.Placeholder"/> を代わりの画像にする。</summary>
         Unavailable
+        ''' <summary>リンクを通ってほかのネットワークの共有へ出る（自動の読み込みでは読まない。04 §7.1。M4-288）。</summary>
+        ToAnotherShare
     End Enum
 
     ''' <summary>配信するファイルの読み込みの結果。</summary>
@@ -73,11 +75,15 @@ Namespace Documents
 
         ''' <summary>
         ''' path を読む。maxBytes は大きさの上限、allowCloudDownload が False なら、クラウドのみのファイルは開かない。読めない（見つからない・アクセス拒否・
-        ''' 切断など）ときは、その例外を投げる。
+        ''' 切断など）ときは、その例外を投げる。linkCheck があれば、属性を読む前に呼び、True なら
+        ''' <see cref="ServedFileKind.ToAnotherShare"/> にして読まない（M4-288）。
         ''' </summary>
-        Public Shared Function Read(path As String, entries As IFileEntryReader, maxBytes As Long, allowCloudDownload As Boolean) As ServedFile
+        Public Shared Function Read(path As String, entries As IFileEntryReader, maxBytes As Long, allowCloudDownload As Boolean,
+                                    Optional linkCheck As Func(Of String, Boolean) = Nothing) As ServedFile
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
             If entries Is Nothing Then Throw New ArgumentNullException(NameOf(entries))
+            ' 属性を読む（対象を開く）より前に確かめる（ほかの共有へのシンボリックリンクだと、属性を読むだけで接続が出るため。M4-288）
+            If linkCheck IsNot Nothing AndAlso linkCheck(path) Then Return New ServedFile(ServedFileKind.ToAnotherShare)
             Dim entry As FileEntry = entries.GetEntry(path)
             If entry.IsDirectory Then Return New ServedFile(ServedFileKind.NotFile)
             If entry.IsCloudOnly AndAlso Not allowCloudDownload Then Return New ServedFile(ServedFileKind.CloudOnly)
