@@ -26,7 +26,7 @@
             Return extension.Length > 0 AndAlso ExecutableExtensions.Contains(extension)
         End Function
 
-        ''' <summary>名前に双方向の制御文字（U+202A〜U+202E・U+2066〜U+2069）があるか（表示の順を入れ替えて、拡張子を偽れる）。</summary>
+        ''' <summary>名前に双方向の制御文字（U+200E・U+200F・U+202A〜U+202E・U+2066〜U+2069。<see cref="BidiControls"/>）があるか（表示の順を入れ替えて、拡張子を偽れる）。</summary>
         Public Shared Function HasBidiControl(name As String) As Boolean
             If String.IsNullOrEmpty(name) Then Return False
             For Each c As Char In name
@@ -93,7 +93,7 @@
         End Function
 
         Private Shared Function IsBidiControl(c As Char) As Boolean
-            Return (c >= ChrW(&H202A) AndAlso c <= ChrW(&H202E)) OrElse (c >= ChrW(&H2066) AndAlso c <= ChrW(&H2069))
+            Return BidiControls.IsBidiControl(c)
         End Function
 
     End Class

@@ -283,8 +283,7 @@ Namespace Settings
             If text Is Nothing Then Return ""
             Dim builder As New Text.StringBuilder(text.Length)
             For Each c As Char In text
-                Dim code As Integer = AscW(c)
-                If Char.IsControl(c) OrElse code = &H200E OrElse code = &H200F OrElse (code >= &H202A AndAlso code <= &H202E) OrElse (code >= &H2066 AndAlso code <= &H2069) Then Continue For
+                If Char.IsControl(c) OrElse MarkdownExplorer.Core.FileSystem.BidiControls.IsBidiControl(c) Then Continue For
                 builder.Append(c)
             Next
             Return builder.ToString()
