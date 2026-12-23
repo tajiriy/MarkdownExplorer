@@ -121,10 +121,6 @@ Partial Public Class ViewerForm
     ''' <summary>リンクのダイアログを出している間に描き直したので、リンクを設定しなかった（02 §7.7。M4-231）。</summary>
     Private Const StaleLinkText As String = "ダイアログを出している間に本文を描き直したので、リンクを設定しませんでした（もう一度操作してください）"
 
-    ''' <summary>右クリックメニューのリンクの項目の名前（リンクの文字の上では「リンクを編集...」。03 §2.3。M4-231）。</summary>
-    Private Const SetLinkText As String = "リンクを設定(&H)..."
-    Private Const EditLinkText As String = "リンクを編集(&H)..."
-
     ''' <summary>編集の本文の表示の時間の記録の頭（ログで、閲覧モードの表示と見分ける）。</summary>
     Private Const EditTimingLabel As String = "編集の本文 "
     Private Const SavedText As String = "保存しました"
@@ -832,69 +828,47 @@ Partial Public Class ViewerForm
             EndPageEditMenu(menu.Id)
             Return
         End If
-        Dim map As EditMap = session.Map
-        Dim block As EditBlock = Nothing
-        If map IsNot Nothing AndAlso menu.Block >= 0 AndAlso menu.Block < map.Blocks.Count Then block = map.Blocks(menu.Block)
-        Dim table As EditBlock = Nothing
-        If map IsNot Nothing AndAlso menu.Table >= 0 AndAlso menu.Table < map.Blocks.Count Then table = map.Blocks(menu.Table)
-        Dim inTable As Boolean = table IsNot Nothing AndAlso table.Kind = EditBlockKind.Table AndAlso table.Table IsNot Nothing
-        ' 段落の中の行（ページが data-break の目印から求めたもの。M4-124）
-        Dim paragraph As EditParagraph = Nothing
-        If map IsNot Nothing AndAlso menu.Paragraph >= 0 AndAlso menu.Paragraph < map.Blocks.Count Then paragraph = map.Blocks(menu.Paragraph).Paragraph
-        If paragraph IsNot Nothing AndAlso menu.Line >= paragraph.LineCount Then paragraph = Nothing
         ' 前のメニューがまだ出ていれば、先に閉じる（閉じた知らせを、前のメニューの番号で送るように。ページは今の番号の知らせだけを受ける）
         If EditMenu.Visible Then EditMenu.Close(ToolStripDropDownCloseReason.AppClicked)
         _menuTarget = menu
         _shownMenuId = menu.Id
-        EditUndoItem.Enabled = session.CanUndo
-        EditRedoItem.Enabled = session.CanRedo
-        ' 図を編集（図のとき。M4-128）
-        EditDiagramItem.Visible = block IsNot Nothing AndAlso block.Kind = EditBlockKind.Diagram
-        EditSourceItem.Visible = block IsNot Nothing
-        EditDeleteItem.Visible = block IsNot Nothing
-        If block IsNot Nothing Then EditDeleteItem.Text = map.Blocks(block.DeleteTarget).Name & "を削除(&D)"
-        ' 行の削除は本文の行だけ（見出しの行〔0〕では出さない）
-        EditDeleteRowItem.Visible = inTable AndAlso menu.Row >= 1
-        ' 段落の中の行の削除は 2 行以上の段落だけ（1 行の段落は「段落を削除」と同じ。02 §7.7）
-        EditDeleteLineItem.Visible = Not inTable AndAlso paragraph IsNot Nothing AndAlso paragraph.LineCount >= 2
-        ' リンク（ランの上で出す。リンクの中でない行の中のコードでは出さない。リンクの文字の上では「リンクを編集...」にして「リンクを外す」も出す。M4-231）
-        Dim selection As PageEditSelection = menu.Selection
-        Dim run As EditRun = If(map IsNot Nothing AndAlso selection.Run >= 0 AndAlso selection.Run < map.Runs.Count, map.Runs(selection.Run), Nothing)
-        Dim inLink As Boolean = run IsNot Nothing AndAlso run.Link IsNot Nothing
-        EditLinkItem.Visible = run IsNot Nothing AndAlso (inLink OrElse run.Kind <> EditRunKind.Code)
-        EditLinkItem.Text = If(inLink, EditLinkText, SetLinkText)
-        EditUnlinkItem.Visible = inLink
-        ' 足す項目（02 §7.7 の表、03 §2.3。M4-125）。段落は文書の直下のブロックの上・下に（入れ物なら名前に種類を付ける）、対象がなければ最後に
-        Dim insert As InsertMenu = If(map Is Nothing, Nothing, InsertMenu.For(map, If(block Is Nothing, -1, block.Index)))
-        ' Markdown を追加は、段落を追加と同じ所・同じ名前（M4-127）
-        Dim around As Boolean = insert IsNot Nothing AndAlso (insert.Above OrElse insert.Below)
-        Dim atEnd As Boolean = insert IsNot Nothing AndAlso insert.AtEnd
-        EditAddParagraphItem.Visible = around
-        EditAddParagraphEndItem.Visible = atEnd
-        EditAddMarkdownItem.Visible = around
-        EditAddMarkdownEndItem.Visible = atEnd
-        If insert IsNot Nothing Then
-            EditAddParagraphAboveItem.Visible = insert.Above
-            EditAddParagraphAboveItem.Text = insert.AboveText & "(&A)"
-            EditAddParagraphBelowItem.Visible = insert.Below
-            EditAddParagraphBelowItem.Text = insert.BelowText & "(&B)"
-            EditAddMarkdownAboveItem.Visible = insert.Above
-            EditAddMarkdownAboveItem.Text = insert.AboveText & "(&A)"
-            EditAddMarkdownBelowItem.Visible = insert.Below
-            EditAddMarkdownBelowItem.Text = insert.BelowText & "(&B)"
+        ' 項目の出し分けは Core が決める（02 §7.7 の表、03 §2.3。M4-363a）。ここは決まりを項目に写すだけ
+        Dim plan As EditMenuPlan = EditMenuPlan.Build(session.Map, menu, session.CanUndo, session.CanRedo, session.IsDirty AndAlso _saveTask Is Nothing)
+        EditUndoItem.Enabled = plan.UndoEnabled
+        EditRedoItem.Enabled = plan.RedoEnabled
+        EditDiagramItem.Visible = plan.DiagramVisible
+        EditSourceItem.Visible = plan.SourceVisible
+        EditDeleteItem.Visible = plan.DeleteVisible
+        If plan.DeleteText IsNot Nothing Then EditDeleteItem.Text = plan.DeleteText
+        EditDeleteRowItem.Visible = plan.DeleteRowVisible
+        EditDeleteLineItem.Visible = plan.DeleteLineVisible
+        EditLinkItem.Visible = plan.LinkVisible
+        EditLinkItem.Text = plan.LinkText
+        EditUnlinkItem.Visible = plan.UnlinkVisible
+        EditAddParagraphItem.Visible = plan.AddParagraphVisible
+        EditAddParagraphEndItem.Visible = plan.AddParagraphEndVisible
+        EditAddMarkdownItem.Visible = plan.AddMarkdownVisible
+        EditAddMarkdownEndItem.Visible = plan.AddMarkdownEndVisible
+        If plan.HasInsert Then
+            EditAddParagraphAboveItem.Visible = plan.InsertAboveVisible
+            EditAddParagraphAboveItem.Text = plan.InsertAboveText
+            EditAddParagraphBelowItem.Visible = plan.InsertBelowVisible
+            EditAddParagraphBelowItem.Text = plan.InsertBelowText
+            EditAddMarkdownAboveItem.Visible = plan.InsertAboveVisible
+            EditAddMarkdownAboveItem.Text = plan.InsertAboveText
+            EditAddMarkdownBelowItem.Visible = plan.InsertBelowVisible
+            EditAddMarkdownBelowItem.Text = plan.InsertBelowText
         End If
-        EditAddItemItem.Visible = insert IsNot Nothing AndAlso insert.Item >= 0
-        ' 段落の中の行（見出し・表のセルの中では出さない）
-        EditAddLineItem.Visible = Not inTable AndAlso paragraph IsNot Nothing
-        ' 表の行（見出しの行では「下に」だけ。M4-126）
-        EditAddRowItem.Visible = inTable AndAlso menu.Row >= 0
-        EditAddRowAboveItem.Visible = menu.Row >= 1
-        EditAlignItem.Visible = inTable AndAlso menu.Column >= 0
-        ' 列を折り返さない（見出しのセルに印があれば、印を付けて出す。M4-227）
-        EditNoWrapItem.Visible = inTable AndAlso menu.Column >= 0
-        EditNoWrapItem.Checked = EditNoWrapItem.Visible AndAlso TableAlignment.NoWrapColumns(table).Contains(menu.Column)
-        EditNumericItem.Visible = inTable
-        EditSaveItem.Enabled = session.IsDirty AndAlso _saveTask Is Nothing
+        EditAddItemItem.Visible = plan.AddItemVisible
+        EditAddLineItem.Visible = plan.AddLineVisible
+        EditAddRowItem.Visible = plan.AddRowVisible
+        EditAddRowAboveItem.Visible = plan.AddRowAboveVisible
+        EditAlignItem.Visible = plan.AlignVisible
+        EditNoWrapItem.Visible = plan.NoWrapVisible
+        ' 出している項目にだけ印を付ける（Visible は、メニューを出していない間は False を返す。今までの書き方のまま。M4-227）
+        EditNoWrapItem.Checked = EditNoWrapItem.Visible AndAlso plan.NoWrapChecked
+        EditNumericItem.Visible = plan.NumericVisible
+        EditSaveItem.Enabled = plan.SaveEnabled
         ArrangeEditMenuSeparators()
         ' マウスならカーソルの位置に、キーならページが送った位置（本文の WebView2 の中の物理的な px）に出す（04 §7.4）
         If menu.Keyboard Then
@@ -968,21 +942,16 @@ Partial Public Class ViewerForm
 
     ''' <summary>区切り線は、前と後ろの群に出す項目があるときだけ出す（出す項目のない群は、区切り線も出さない。03 §2.3）。</summary>
     Private Sub ArrangeEditMenuSeparators()
-        Dim pending As ToolStripSeparator = Nothing
-        Dim seen As Boolean = False
+        ' 出していない間は Visible が False を返すので、出すかどうかは Available で見る。決まりは Core（M4-363a）
+        Dim isSeparator As New List(Of Boolean)()
+        Dim available As New List(Of Boolean)()
         For Each item As ToolStripItem In EditMenu.Items
-            Dim separator As ToolStripSeparator = TryCast(item, ToolStripSeparator)
-            If separator IsNot Nothing Then
-                ' 出していない間は Visible が False を返すので、出すかどうかは Available で見る
-                separator.Available = False
-                If seen Then pending = separator
-            ElseIf item.Available Then
-                If pending IsNot Nothing Then
-                    pending.Available = True
-                    pending = Nothing
-                End If
-                seen = True
-            End If
+            isSeparator.Add(TypeOf item Is ToolStripSeparator)
+            available.Add(item.Available)
+        Next
+        Dim show As Boolean() = EditMenuPlan.SeparatorsAvailable(isSeparator, available)
+        For i As Integer = 0 To show.Length - 1
+            If isSeparator(i) Then EditMenu.Items(i).Available = show(i)
         Next
     End Sub
 
