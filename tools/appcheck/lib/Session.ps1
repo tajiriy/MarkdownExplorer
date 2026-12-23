@@ -368,7 +368,11 @@ function Invoke-DiagnosticsLaunch {
     if ($Arguments.Count -eq 0 -or -not $Arguments[0] -or -not $Arguments[0].StartsWith('--diag-', [StringComparison]::OrdinalIgnoreCase)) {
         throw '先頭の引数は --diag- で始める（ふつうの起動は Invoke-AppCheck・Invoke-SecondLaunch を使う）'
     }
+    if ($Session -and $Workspace) { throw '-Session と -Workspace は、どちらか片方だけを渡す' }
     if ($Session) {
+        # アプリが起動中のときの道（exe は、起動のときに確かめたセッションのものを使う。-ExePath は見ない）。アプリが終わった後は、
+        # 下の守り（同じ見分けのほかのアプリの見張りなど）を通すために、-Workspace で呼ぶ
+        if ($Session.Process.HasExited) { throw 'アプリが終わっている。アプリが起動していないときの診断のコマンドは、-Workspace で走らせる' }
         $exe = $Session.Exe
         $dataDir = $Session.DataDir
     } else {

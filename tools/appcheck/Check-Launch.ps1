@@ -47,7 +47,6 @@ $run = Invoke-AppCheck -Workspace $ws -Arguments @($ws.FilesDir) @launch -Body {
     param($s)
     [void](Wait-AppWindow -Session $s -Title '* - MarkdownExplorer*')
     Start-Sleep -Milliseconds 2000
-    $windows = @(Get-AppWindow -Session $s).Count
 
     # LAUNCH-01: 診断のコマンドは、そのプロセスで測る
     $before = @(Get-NextInstanceLines $s).Count
@@ -91,8 +90,15 @@ $run = Invoke-AppCheck -Workspace $ws -Arguments @($ws.FilesDir) @launch -Body {
 }
 
 # LAUNCH-05: アプリが起動していないときの知らない診断のコマンド（ふつうのアプリとして動けば、確認用の保存先が変わる）
-Start-Sleep -Milliseconds 1500
+# 終えたアプリ（と WebView2）の後始末の書き込みが落ち着くまで待つ（一覧が 2 回続けて同じになるまで。長くても 15 秒）
 $listing = Get-DataListing $ws.DataDir
+for ($i = 0; $i -lt 15; $i++) {
+    Start-Sleep -Milliseconds 1000
+    $again = Get-DataListing $ws.DataDir
+    $settled = (($listing -join "`n") -eq ($again -join "`n"))
+    $listing = $again
+    if ($settled) { break }
+}
 $alone = Invoke-DiagnosticsLaunch -Workspace $ws @launch -Arguments @('--diag-xyz', 'abc') -TimeoutSec 20
 Start-Sleep -Milliseconds 800
 $listingAfter = Get-DataListing $ws.DataDir

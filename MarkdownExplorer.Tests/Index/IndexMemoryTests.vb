@@ -138,7 +138,10 @@ Public Class IndexMemoryTests
         AssertWithinTargets("folders", lines)
     End Sub
 
-    ''' <summary>診断のプロセス A が動いている間にもう 1 つ起動する B の件数の目安。A がこれより十分長く動く大きさにする。</summary>
+    ''' <summary>
+    ''' 先に起動して動かし続ける診断のプロセス A の件数。後から起動する B（2 万件。起動から 0.5 秒ほどで終わる）が終わるまで、A が動いている大きさにする
+    ''' （実測〔2026-12-23〕: テスト全体で Release 5 秒・Debug 10〜12 秒。B は A を起動して 2 秒後に起動するので、A は B の終わりの約 2 倍の間動く）。
+    ''' </summary>
     Private Const LongRunningCount As Integer = 1500000
 
     ''' <summary>
