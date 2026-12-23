@@ -34,6 +34,17 @@ Partial Class ExplorerForm
     ''' </summary>
     Private _shownTarget As PreviewTarget = PreviewTarget.None
 
+    ''' <summary>
+    ''' 提供者へ渡した版と、出し終えた版（B-EX-01。M4-324）。渡しただけで出し終えていないものを、別の項目へ移ったときに「出している」と見なすと、
+    ''' 戻したときに読み直されず、版が古い結果は捨てられて止まる。
+    ''' </summary>
+    Private ReadOnly _previewHandoff As New PreviewHandoff()
+
+    ''' <summary>version の版のプレビューを出し終えた（知らせ・ファイル情報・文書・画像を出した、前の表示を残すと決めた）。古い版なら何もしない。</summary>
+    Private Sub MarkPreviewComplete(version As Integer)
+        _previewHandoff.Complete(version, _previewVersion)
+    End Sub
+
     ''' <summary>選択してから読み込むまでの待ち（02 §6.1。設定の値。既定 150ms。途中の項目は読み込まない。M2-29・M3-38）。</summary>
     Private ReadOnly _previewScheduler As New PreviewScheduler(AppServices.Settings.Preview.Delay)
 
@@ -547,6 +558,8 @@ Partial Class ExplorerForm
             If Not _previewRetry AndAlso target.SameAs(_previewTarget) Then Return
             _previewRetry = False
             _previewTarget = target
+            ' 渡したものを出し終えていなければ、版が替わると結果は捨てられる。出していないことにする（待つ間に元の項目へ戻しても、読み直す。B-EX-01）
+            If Not _previewHandoff.IsFinished Then _shownTarget = Nothing
             _previewVersion += 1
             ' 選択が替わったら、zip から取り出しているプレビューをすぐやめる（待ちの間も取り出し続けない。02 §5.6。M4-108）
             CancelArchivePreview()
@@ -577,6 +590,7 @@ Partial Class ExplorerForm
         CancelArchivePreview()
         WatchPreview(target)
         _shownTarget = target
+        _previewHandoff.Hand(version)
         _openableTarget = Nothing
         _downloadableTarget = Nothing
         _viewableTarget = Nothing
@@ -617,9 +631,11 @@ Partial Class ExplorerForm
                 ' 複数選択は、件数とファイルの大きさの合計（02 §6.1。M2-30b。ファイルは読まない）
                 _previewFiles.DocumentPath = Nothing
                 _previewPage.ShowFileInfo(FileInfoView.ForSelection(target))
+                MarkPreviewComplete(version)
             Case Else
                 _previewFiles.DocumentPath = Nothing
                 _previewPage.Clear()
+                MarkPreviewComplete(version)
         End Select
     End Sub
 
@@ -634,7 +650,7 @@ Partial Class ExplorerForm
     ''' （ファイルに触れない。STA スレッドで取り、ウィンドウの中で覚えておく）。note はプレビューしない理由など。
     ''' </summary>
     Private Async Sub ShowFileInfo(target As PreviewTarget, version As Integer, note As String, canOpen As Boolean, Optional canDownload As Boolean = False,
-                                   Optional canOpenInViewer As Boolean = False)
+                                   Optional canOpenInViewer As Boolean = False, Optional completes As Boolean = True)
         ' 待つ間に、同じ版で後から出したもの（ハンドラの準備中の後の失敗など。M4-134）があれば、こちらは出さない
         _previewShowSerial += 1
         Dim serial As Integer = _previewShowSerial
@@ -692,6 +708,8 @@ Partial Class ExplorerForm
                 _shownTarget = Nothing
             End If
             _previewPage.ShowFileInfo(FileInfoView.For(target, typeAndIcon.Item1, typeAndIcon.Item2, note, canOpen, linkTarget, canDownload, canOpenInViewer))
+            ' 「準備をしています」のような途中の表示（completes が False）は、出し終えたことにしない（B-EX-01）
+            If completes Then MarkPreviewComplete(version)
         Catch ex As Exception
             ' 想定外（記録して、文字だけで知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "プレビューのファイル情報を出せなかった: " & target.Path, ex)
@@ -941,6 +959,7 @@ Partial Class ExplorerForm
             _previewStamp = New FileStamp(read.Size, read.LastWriteTimeUtc)
             ' 本文検索の結果なら、語を強調して最初の一致へ移る（自動リロード・F5 では強調し直してスクロールは保つ。02 §3.9。M3-09a）
             RequestPreviewHighlight(path, version, scroll:=Not keepScroll)
+            MarkPreviewComplete(version)
         Catch ex As DocumentTooComplexException
             ShowPreviewNotice(version, "入れ子が深すぎるので、表示できません。")
         Catch ex As Exception When LocationChecker.IsExpected(ex)
@@ -1015,6 +1034,7 @@ Partial Class ExplorerForm
             _previewPage.ShowText(text, language, TextPreview.Describe(read.EncodingName, prepared.Item2), TextPreview.NoteFor(read.Truncated, read.Size, highlightSkipped, limit),
                                   New RenderTiming(path, started, readMilliseconds, prepareMilliseconds), keepScroll)
             _previewStamp = New FileStamp(read.Size, read.LastWriteTimeUtc)
+            MarkPreviewComplete(version)
         Catch ex As Exception When LocationChecker.IsExpected(ex)
             ' 見つからない・アクセス拒否・切断など（想定内）
             AppServices.Log.Write(LogLevel.Info, "プレビューで読めなかった: " & path & "（" & ex.GetType().Name & "）")
@@ -1038,7 +1058,8 @@ Partial Class ExplorerForm
     Private Async Sub LoadFolderPreview(target As PreviewTarget, version As Integer, Optional keepScroll As Boolean = False)
         Dim path As String = target.Path
         Dim archive As Core.Archives.ArchivePath = target.Archive
-        Dim token As Threading.CancellationToken = If(archive Is Nothing, Threading.CancellationToken.None, BeginArchivePreview())
+        ' 選択が替わったら取り消す印（zip の中のフォルダも、ふつうのフォルダも。取り消せないと、同じ場所の次のプレビューを関所が塞ぐ。B-EX-12 (i)。M4-324）
+        Dim token As Threading.CancellationToken = BeginArchivePreview()
         Try
             Dim started As Long = Stopwatch.GetTimestamp()
             Dim listing As GateResult(Of FolderContents)
@@ -1048,7 +1069,7 @@ Partial Class ExplorerForm
             Else
                 Dim showHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
                 Dim enumerator As IDirectoryEnumerator = _enumerator
-                listing = Await AppServices.PreviewReads.RunAsync(path, Function() FolderContents.Load(enumerator, path, showHidden, Threading.CancellationToken.None))
+                listing = Await AppServices.PreviewReads.RunAsync(path, Function() FolderContents.Load(enumerator, path, showHidden, token), token)
             End If
             If IsDisposed OrElse version <> _previewVersion Then Return
             Select Case listing.Outcome
@@ -1087,12 +1108,14 @@ Partial Class ExplorerForm
                     If html IsNot Nothing Then
                         _previewFiles.DocumentPath = readmePath
                         _previewPage.Show(html, New RenderTiming(readmePath, started, readMilliseconds, RenderTiming.Since(converting)), keepScroll)
+                        MarkPreviewComplete(version)
                         Return
                     End If
                 End If
             End If
             _previewFiles.DocumentPath = Nothing
             _previewPage.ShowFolder(FolderPreview.ListFor(path, entries), New RenderTiming(path, started, RenderTiming.Since(started), 0), keepScroll)
+            MarkPreviewComplete(version)
         Catch ex As OperationCanceledException
             ' zip の中のフォルダで、選択が替わった（新しい表示が出す）
         Catch ex As Exception When LocationChecker.IsExpected(ex) OrElse TypeOf ex Is IO.InvalidDataException
@@ -1149,6 +1172,7 @@ Partial Class ExplorerForm
                                New RenderTiming(target.Path, Stopwatch.GetTimestamp(), 0, 0))
         ' 表示した版（一覧の値。自動リロードなら、読み直しを決めたときに確かめた属性から作り直した対象の値。M2-44a）
         _previewStamp = New FileStamp(target.Size, target.LastWriteTimeUtc)
+        MarkPreviewComplete(version)
     End Sub
 
     ''' <summary>
@@ -1171,6 +1195,7 @@ Partial Class ExplorerForm
         Dim url As String = _previewFiles.View.Issue(If(readPath, target.Path), allowCloud)
         _previewPage.ShowDocument(url, New RenderTiming(target.Path, Stopwatch.GetTimestamp(), 0, 0))
         _previewStamp = New FileStamp(target.Size, target.LastWriteTimeUtc)
+        MarkPreviewComplete(version)
     End Sub
 
     ''' <summary>続けて読み込めなかったかを見るための、最後に読み込めなかった画像・PDF のパス（M2-33・M2-34）。</summary>
@@ -1226,6 +1251,7 @@ Partial Class ExplorerForm
         _previewFiles.DocumentPath = Nothing
         _previewStamp = Nothing
         _previewPage.ShowNotice(text)
+        MarkPreviewComplete(version)
     End Sub
 
     ''' <summary>ウィンドウを閉じるときに、アイドルの待ちを外す（閉じた後に用意し始めないように）。</summary>
@@ -1358,9 +1384,11 @@ Partial Class ExplorerForm
         If version <> _previewAutoVersion OrElse version <> _previewVersion Then Return False
         If Not kind.HasValue Then
             AppServices.Log.Write(LogLevel.Info, "プレビューの自動リロードで、時間内に読めなかったので、前の表示を残す: " & path)
+            MarkPreviewComplete(version)
             Return True
         End If
         If kind.Value <> ReloadFailureKind.Retry Then Return False
+        MarkPreviewComplete(version)
         RetryPreviewReload(version, path)
         Return True
     End Function

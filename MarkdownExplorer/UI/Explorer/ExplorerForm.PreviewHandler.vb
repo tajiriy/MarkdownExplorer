@@ -79,7 +79,7 @@ Partial Class ExplorerForm
             ' Excel のブックなら、表示の準備中から倍率の帯を出す（M4-249）
             Dim zoomTarget As Boolean = SheetZoom.IsTarget(path, clsid.Value)
             If zoomTarget Then ShowSheetZoomBar("")
-            ShowFileInfo(target, version, HandlerPreview.PreparingNote, canOpen:=True)
+            ShowFileInfo(target, version, HandlerPreview.PreparingNote, canOpen:=True, completes:=False)
             ' ↑↓ で通り過ぎるだけの項目で、Office のアプリを起動しない（07 §1 の 389）
             Dim extra As TimeSpan = HandlerPreview.ExtraDelay(_previewScheduler.Delay)
             If extra > TimeSpan.Zero Then
@@ -212,6 +212,7 @@ Partial Class ExplorerForm
         _handlerShown = True
         PreviewHandlerPanel.Visible = True
         PreviewHandlerPanel.BringToFront()
+        MarkPreviewComplete(result.Version)
         KeepFocusFromHandler(result.Version)
     End Sub
 
