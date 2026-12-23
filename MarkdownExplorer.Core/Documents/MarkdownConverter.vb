@@ -196,9 +196,6 @@ Namespace Documents
             If codeRenderer IsNot Nothing Then codeRenderer.BlocksAsDiv.Remove("nomnoml")
             ' フロントマターは、Markdig の既定では何も出さないので、折りたためるメタ情報として出す（02 §7.5）
             renderer.ObjectRenderers.ReplaceOrAdd(Of YamlFrontMatterHtmlRenderer)(New FrontMatterRenderer())
-            ' 生の HTML からは、アプリの class・data-line を落とす（M4-287）
-            renderer.ObjectRenderers.ReplaceOrAdd(Of HtmlBlockRenderer)(New CleanHtmlBlockRenderer())
-            renderer.ObjectRenderers.ReplaceOrAdd(Of HtmlInlineRenderer)(New CleanHtmlInlineRenderer())
             ' 簡易編集の描き方（ランを包む。M4-49a）
             If customize IsNot Nothing Then customize(renderer)
             Return renderer
@@ -290,17 +287,19 @@ Namespace Documents
         ''' 描き方を足す。M4-49a）。
         ''' </summary>
         Friend Shared Function SanitizeDocument(document As MarkdownDocument, documentPath As String, allowExternalImages As Boolean, hardLineBreaks As Boolean,
-                                                customize As Action(Of HtmlRenderer), Optional cancellation As Threading.CancellationToken = Nothing) As String
+                                                customize As Action(Of HtmlRenderer), Optional cancellation As Threading.CancellationToken = Nothing,
+                                                Optional editToken As String = Nothing) As String
             Try
-                Return SanitizeChunks(document, documentPath, allowExternalImages, hardLineBreaks, customize, cancellation)
+                Return SanitizeChunks(document, documentPath, allowExternalImages, hardLineBreaks, customize, cancellation, editToken)
             Catch ex As Exception When IsConversionFailure(ex)
                 Throw ClassifyFailure(ex)
             End Try
         End Function
 
         Private Shared Function SanitizeChunks(document As MarkdownDocument, documentPath As String, allowExternalImages As Boolean, hardLineBreaks As Boolean,
-                                               customize As Action(Of HtmlRenderer), cancellation As Threading.CancellationToken) As String
+                                               customize As Action(Of HtmlRenderer), cancellation As Threading.CancellationToken, editToken As String) As String
             UrlRewriter.Rewrite(document, documentPath)
+            Dim lineMark As String = MarkSourceLines(document)
             ' トップレベルのブロックのまとまりごとにサニタイズしてつなぐ（大きい文書で、サニタイズの時間が 2 乗で増えないように。M2-39）。サニタイズした
             ' 断片は、それぞれ閉じた HTML なので、つないでも、前の断片が後の断片の解釈を変えることはない
             Dim chunks As List(Of String) = RenderChunks(document, hardLineBreaks, BlocksPerChunk, customize)
@@ -309,12 +308,12 @@ Namespace Documents
                 cancellation.ThrowIfCancellationRequested()
                 If RawHtmlTags.Scan(chunk).MaxDepth > MaxHtmlDepth Then Throw New DocumentTooComplexException("HTML の入れ子が深すぎるので、表示できません。", Nothing)
             Next
-            If chunks.Count = 1 Then Return ContentSanitizer.Sanitize(chunks(0), documentPath, allowExternalImages)
+            If chunks.Count = 1 Then Return ContentSanitizer.Sanitize(chunks(0), documentPath, allowExternalImages, lineMark, editToken)
             Dim builder As New StringBuilder()
             For Each chunk As String In chunks
                 ' まとまりごとに取り消しを見る（大きい文書の変換を、表示対象が替わったときに止める。B-MD-02）
                 cancellation.ThrowIfCancellationRequested()
-                builder.Append(ContentSanitizer.Sanitize(chunk, documentPath, allowExternalImages))
+                builder.Append(ContentSanitizer.Sanitize(chunk, documentPath, allowExternalImages, lineMark, editToken))
             Next
             Return builder.ToString()
         End Function
@@ -405,52 +404,41 @@ Namespace Documents
 
         End Class
 
+        ''' <summary>構文木に、変換ごとの行の印を覚えておくキー（同じ構文木を 2 度通しても、印を二重に付けない）。</summary>
+        Private Shared ReadOnly LineMarkKey As New Object()
+
         ''' <summary>
-        ''' 生の HTML のブロックを描くとき、アプリが意味を持たせている属性・class（<see cref="RawHtmlAttributes"/>）を落とす（M4-287。S-14）。
-        ''' Markdig の描き方をそのまま使い、書いた文字だけを取り出して整える。
+        ''' 構文木のブロックの <c>data-line</c> の値を「印:行」にする（M4-287。S-14）。印は変換ごとの乱数（16 バイトの 16 進）。文書の生の HTML の
+        ''' <c>data-line</c> は印を知らないので、サニタイズが解析した DOM の上で、印のないものを除ける（<see cref="ContentSanitizer"/>。印のあるものは、
+        ''' 印を外して行だけにする）。サニタイズしない道（<see cref="Render"/>・<see cref="ToHtml(String)"/>）の出力は変えない。印を返す。
         ''' </summary>
-        Private NotInheritable Class CleanHtmlBlockRenderer
-            Inherits HtmlBlockRenderer
-
-            Protected Overrides Sub Write(renderer As HtmlRenderer, obj As HtmlBlock)
-                Dim original As TextWriter = renderer.Writer
-                Dim capture As New StringWriter(CultureInfo.InvariantCulture)
-                renderer.Writer = capture
-                Try
-                    MyBase.Write(renderer, obj)
-                Finally
-                    renderer.Writer = original
-                End Try
-                renderer.Write(RawHtmlAttributes.Clean(capture.ToString()))
-            End Sub
-
-        End Class
-
-        ''' <summary>アプリが作った <c>HtmlInline</c>（文書に書かれた生の HTML ではないもの）に付ける印のキー（<see cref="CleanHtmlInlineRenderer"/> が整えない）。</summary>
-        Friend Shared ReadOnly GeneratedHtmlKey As New Object()
-
-        ''' <summary>行の中の生の HTML のタグを描くときの、<see cref="CleanHtmlBlockRenderer"/> と同じ整え。</summary>
-        Private NotInheritable Class CleanHtmlInlineRenderer
-            Inherits HtmlInlineRenderer
-
-            Protected Overrides Sub Write(renderer As HtmlRenderer, obj As HtmlInline)
-                ' アプリが作った行の中の要素（簡易編集の行の目印）は、そのまま描く
-                If obj.GetData(GeneratedHtmlKey) IsNot Nothing Then
-                    MyBase.Write(renderer, obj)
-                    Return
-                End If
-                Dim original As TextWriter = renderer.Writer
-                Dim capture As New StringWriter(CultureInfo.InvariantCulture)
-                renderer.Writer = capture
-                Try
-                    MyBase.Write(renderer, obj)
-                Finally
-                    renderer.Writer = original
-                End Try
-                renderer.Write(RawHtmlAttributes.Clean(capture.ToString()))
-            End Sub
-
-        End Class
+        Private Shared Function MarkSourceLines(document As MarkdownDocument) As String
+            Dim mark As String = TryCast(document.GetData(LineMarkKey), String)
+            If mark Is Nothing Then
+                Dim bytes(15) As Byte
+                Using generator As Security.Cryptography.RandomNumberGenerator = Security.Cryptography.RandomNumberGenerator.Create()
+                    generator.GetBytes(bytes)
+                End Using
+                Dim text As New StringBuilder(32)
+                For Each value As Byte In bytes
+                    text.Append(value.ToString("x2", CultureInfo.InvariantCulture))
+                Next
+                mark = text.ToString()
+                document.SetData(LineMarkKey, mark)
+            End If
+            Dim prefix As String = mark & ":"
+            For Each block As Block In document.Descendants(Of Block)()
+                Dim attributes As HtmlAttributes = block.TryGetAttributes()
+                If attributes Is Nothing OrElse attributes.Properties Is Nothing Then Continue For
+                For index As Integer = 0 To attributes.Properties.Count - 1
+                    Dim pair As KeyValuePair(Of String, String) = attributes.Properties(index)
+                    If pair.Key = SourceLineAttribute AndAlso Not pair.Value.StartsWith(prefix, StringComparison.Ordinal) Then
+                        attributes.Properties(index) = New KeyValuePair(Of String, String)(pair.Key, prefix & pair.Value)
+                    End If
+                Next
+            Next
+            Return mark
+        End Function
 
         ''' <summary>簡易編集のブロックの目印の属性の名前（04 §7.4。M4-49）。</summary>
         Public Const BlockAttribute As String = "data-block"

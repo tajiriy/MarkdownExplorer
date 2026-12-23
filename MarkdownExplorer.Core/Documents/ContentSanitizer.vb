@@ -52,7 +52,15 @@ Namespace Documents
         ''' HTML の本文をサニタイズする。documentPath は表示する Markdown のパス（生の HTML のローカルのパスの書き換えと、UNC の共有の判定に使う。
         ''' なければ Nothing）。allowExternalImages は外部の画像（<c>https:</c>）を読み込むか（設定。05 §3 の Q8）。どのスレッドから使ってもよい。
         ''' </summary>
-        Public Shared Function Sanitize(html As String, documentPath As String, allowExternalImages As Boolean) As String
+        ''' <remarks>
+        ''' sourceLineMark・editToken は、アプリが作った <c>data-line</c>・簡易編集の目印を見分ける印（M4-287。S-14）。<c>data-line</c> は値が「印:数字」のものだけ
+        ''' 数字に直して残し、ほかは除く（印を渡さなければ、すべて除く）。<c>data-block</c>・<c>data-run</c>・<c>data-break</c> は、値が「editToken:」で始まる
+        ''' ものだけ残す（editToken がなければ、すべて除く）。class は、アプリが意味を持たせているもの（<see cref="ReservedClasses"/>）を除く。ただし
+        ''' 簡易編集の <c>edit-run</c>・<c>edit-run-cell</c>・<c>edit-break</c> は、目印の属性が残っている要素だけ残す。判定は、解析した DOM の上で行う
+        ''' （前に文字を整えると、HTML の解析とずれる抜け道ができる）。
+        ''' </remarks>
+        Public Shared Function Sanitize(html As String, documentPath As String, allowExternalImages As Boolean,
+                                        Optional sourceLineMark As String = Nothing, Optional editToken As String = Nothing) As String
             If html Is Nothing Then Throw New ArgumentNullException(NameOf(html))
             Dim options As HtmlSanitizerOptions = HtmlSanitizerOptions.Empty()
             For Each tag As String In AllowedTags
@@ -81,7 +89,7 @@ Namespace Documents
                     ' 中身ごと除くタグは、先に中身を空にする（KeepChildNodes で、中身が文字として残らないように）
                     If DropContentTags.Contains(e.Tag.LocalName) Then e.Tag.TextContent = ""
                 End Sub
-            AddHandler sanitizer.PostProcessNode, Sub(sender, e) PostProcess(e)
+            AddHandler sanitizer.PostProcessNode, Sub(sender, e) PostProcess(e, sourceLineMark, editToken)
             Return sanitizer.Sanitize(html)
         End Function
 
@@ -104,10 +112,52 @@ Namespace Documents
             End Select
         End Function
 
+        ''' <summary>
+        ''' アプリが付ける属性・class を、アプリが付けたものだけにする（<see cref="Sanitize"/> の remarks。M4-287）。要素ごとに 1 回。
+        ''' </summary>
+        Private Shared Sub StripAppAttributes(element As IElement, sourceLineMark As String, editToken As String)
+            Dim line As String = element.GetAttribute(MarkdownConverter.SourceLineAttribute)
+            If line IsNot Nothing Then
+                Dim number As String = Nothing
+                If sourceLineMark IsNot Nothing AndAlso line.Length > sourceLineMark.Length + 1 AndAlso line.StartsWith(sourceLineMark, StringComparison.Ordinal) AndAlso
+                   line(sourceLineMark.Length) = ":"c Then
+                    number = line.Substring(sourceLineMark.Length + 1)
+                    If Not number.All(Function(c) c >= "0"c AndAlso c <= "9"c) Then number = Nothing
+                End If
+                If number IsNot Nothing Then element.SetAttribute(MarkdownConverter.SourceLineAttribute, number) Else element.RemoveAttribute(MarkdownConverter.SourceLineAttribute)
+            End If
+            Dim hasRun As Boolean = KeepEditMark(element, MarkdownConverter.RunAttribute, editToken)
+            Dim hasBreak As Boolean = KeepEditMark(element, MarkdownConverter.BreakAttribute, editToken)
+            KeepEditMark(element, MarkdownConverter.BlockAttribute, editToken)
+            Dim classes As String = element.GetAttribute("class")
+            If classes Is Nothing Then Return
+            Dim kept As New List(Of String)()
+            Dim removed As Boolean = False
+            For Each token As String In classes.Split({" "c, ChrW(9), ChrW(10), ChrW(12), ChrW(13)}, StringSplitOptions.RemoveEmptyEntries)
+                If ReservedClasses.IsReserved(token) AndAlso Not (hasRun AndAlso (token = "edit-run" OrElse token = "edit-run-cell")) AndAlso Not (hasBreak AndAlso token = "edit-break") Then
+                    removed = True
+                Else
+                    kept.Add(token)
+                End If
+            Next
+            If Not removed Then Return
+            If kept.Count = 0 Then element.RemoveAttribute("class") Else element.SetAttribute("class", String.Join(" ", kept))
+        End Sub
+
+        ''' <summary>簡易編集の目印の属性が、この変換の token で始まるなら残して True、そうでなければ（token がないときも）除いて False。</summary>
+        Private Shared Function KeepEditMark(element As IElement, name As String, editToken As String) As Boolean
+            Dim value As String = element.GetAttribute(name)
+            If value Is Nothing Then Return False
+            If editToken IsNot Nothing AndAlso value.Length > editToken.Length AndAlso value.StartsWith(editToken, StringComparison.Ordinal) AndAlso value(editToken.Length) = ":"c Then Return True
+            element.RemoveAttribute(name)
+            Return False
+        End Function
+
         ''' <summary>タグごとの属性、input の種類、id の接頭辞を整える（サニタイズの後に、要素ごとに呼ばれる）。</summary>
-        Private Shared Sub PostProcess(e As PostProcessNodeEventArgs)
+        Private Shared Sub PostProcess(e As PostProcessNodeEventArgs, sourceLineMark As String, editToken As String)
             Dim element As IElement = TryCast(e.Node, IElement)
             If element Is Nothing Then Return
+            If element.HasAttributes Then StripAppAttributes(element, sourceLineMark, editToken)
             Dim tag As String = element.LocalName.ToLowerInvariant()
             Dim allowed As HashSet(Of String) = Nothing
             TagAttributes.TryGetValue(tag, allowed)

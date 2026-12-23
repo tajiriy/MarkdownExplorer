@@ -51,8 +51,10 @@ Namespace Editing
         Public Shared Function Render(source As String, documentPath As String, allowExternalImages As Boolean, Optional hardLineBreaks As Boolean = False) As EditView
             If source Is Nothing Then Throw New ArgumentNullException(NameOf(source))
             Dim document As MarkdownDocument = MarkdownConverter.Parse(source, forEditing:=True)
-            Dim map As EditMap = EditMap.Build(document, source, NewToken(), markBreaks:=True)
-            Dim html As String = MarkdownConverter.SanitizeDocument(document, documentPath, allowExternalImages, hardLineBreaks, AddressOf Customize)
+            Dim token As String = NewToken()
+            Dim map As EditMap = EditMap.Build(document, source, token, markBreaks:=True)
+            ' 目印の属性・class は、この token で始まるものだけ残す（生の HTML が目印を名乗れないように。M4-287）
+            Dim html As String = MarkdownConverter.SanitizeDocument(document, documentPath, allowExternalImages, hardLineBreaks, AddressOf Customize, editToken:=token)
             Return New EditView(html, map)
         End Function
 
@@ -78,7 +80,7 @@ Namespace Editing
             Dim code As CodeInlineRenderer = renderer.ObjectRenderers.FindExact(Of CodeInlineRenderer)()
             If code IsNot Nothing Then renderer.ObjectRenderers.ReplaceOrAdd(Of CodeInlineRenderer)(New RunCodeRenderer(code))
             ' 表のセルの <br> もランに入る（M4-228）
-            Dim html As HtmlInlineRenderer = renderer.ObjectRenderers.Find(Of HtmlInlineRenderer)()
+            Dim html As HtmlInlineRenderer = renderer.ObjectRenderers.FindExact(Of HtmlInlineRenderer)()
             If html IsNot Nothing Then renderer.ObjectRenderers.ReplaceOrAdd(Of HtmlInlineRenderer)(New RunHtmlRenderer(html))
         End Sub
 
