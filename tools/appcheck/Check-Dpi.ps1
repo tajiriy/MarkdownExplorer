@@ -6,8 +6,9 @@
 .DESCRIPTION
     確かめのモニターに開いた窓で、最初は隠れている部品と、フォームの子でないメニューが、そのモニターの DPI の大きさで出るかを、窓の大きさで確かめる
     （最初の画面を撮っただけでは分からない所）。主のモニターと拡大率の違うモニターで動かして、はじめて意味がある（同じなら、どれも通る）。
-      DPI-01  ビューワの検索のバー（最初は隠れているツールバーと、その入力欄）の高さ
-      DPI-02  エクスプローラのサイドバーの右クリックのメニュー（ContextMenuStrip）の行の高さ
+      DPIH-01  ビューワの検索のバー（最初は隠れているツールバーと、その入力欄）の高さ
+      DPIH-02  エクスプローラのサイドバーの右クリックのメニュー（ContextMenuStrip）の行の高さ
+    ID は、Check-Explorer.ps1 の DPI-01（窓を移したときの列の幅）と重ならないように DPIH（隠れている部品）にしてある。
     大きさは、既定の画面のフォント（Meiryo UI の 9pt）での値を、窓の DPI で割って比べる。本物のマウス・キーは使わない。
 
 .EXAMPLE
@@ -32,7 +33,7 @@ function ConvertTo-Logical([int]$Pixels, [int]$Dpi) { return [Math]::Round($Pixe
 $launch = @{}
 if ($ExePath) { $launch.ExePath = $ExePath }
 
-# DPI-01: ビューワの検索のバー（F3 で出す。出すまで窓がない）
+# DPIH-01: ビューワの検索のバー（F3 で出す。出すまで窓がない）
 $ws = New-AppCheckWorkspace -WithSampleFiles
 $readme = Join-Path $ws.FilesDir 'README.md'
 $viewer = Invoke-AppCheck -Workspace $ws -Arguments @($readme) @launch -Body {
@@ -44,21 +45,21 @@ $viewer = Invoke-AppCheck -Workspace $ws -Arguments @($readme) @launch -Body {
     $before = @(Find-ChildWindow -Parent $win.Handle -Class '*EDIT*' -VisibleOnly | ForEach-Object { $_.Handle })
     Send-PostedKey -Handle $win.Handle -Key 'F3'
     Start-Sleep -Milliseconds 1200
-    [void](Save-WindowImage -Handle $win.Handle -Path (Join-Path $s.ShotsDir 'dpi-01-find.png'))
+    [void](Save-WindowImage -Handle $win.Handle -Path (Join-Path $s.ShotsDir 'dpih-01-find.png'))
     $box = @(Find-ChildWindow -Parent $win.Handle -Class '*EDIT*' -VisibleOnly | Where-Object { $before -notcontains $_.Handle }) | Select-Object -First 1
-    if ($null -eq $box) { Add-Result 'DPI-01' $false '検索のバーの入力欄が出ない'; return }
+    if ($null -eq $box) { Add-Result 'DPIH-01' $false '検索のバーの入力欄が出ない'; return }
     # 入力欄の高さは、9pt で 96 DPI なら 23 px 前後（文字の高さ + 枠）。拡大率の違う DPI のままなら、その比だけ大きい（150% → 100% で 30 px）
     $height = ConvertTo-Logical $box.Height $dpi
-    Add-Result 'DPI-01' ($height -ge 19 -and $height -le 26) ("検索のバーの入力欄の高さ {0} px（窓の DPI {1}。96 DPI に直して {2}。19〜26 のはず）" -f $box.Height, $dpi, $height)
+    Add-Result 'DPIH-01' ($height -ge 19 -and $height -le 26) ("検索のバーの入力欄の高さ {0} px（窓の DPI {1}。96 DPI に直して {2}。19〜26 のはず）" -f $box.Height, $dpi, $height)
 }
 
-# DPI-02: サイドバーの右クリックのメニュー（選んだ行で、キーボード式に出す）
+# DPIH-02: サイドバーの右クリックのメニュー（選んだ行で、キーボード式に出す）
 $explorer = Invoke-AppCheck -Workspace $ws -Arguments @($ws.FilesDir) @launch -Body {
     param($s)
     $win = Wait-AppWindow -Session $s -Title '* - MarkdownExplorer*'
     Start-Sleep -Milliseconds 2500
     $tree = @(Find-ChildWindow -Parent $win.Handle -Class '*SysTreeView32*' -VisibleOnly) | Select-Object -First 1
-    if ($null -eq $tree) { Add-Result 'DPI-02' $false 'サイドバーのツリーが見つからない'; return }
+    if ($null -eq $tree) { Add-Result 'DPIH-02' $false 'サイドバーのツリーが見つからない'; return }
     Send-PostedKey -Handle $tree.Handle -Key Home
     Start-Sleep -Milliseconds 300
     Send-PostedKey -Handle $tree.Handle -Key Down
@@ -70,15 +71,15 @@ $explorer = Invoke-AppCheck -Workspace $ws -Arguments @($ws.FilesDir) @launch -B
         Start-Sleep -Milliseconds 150
         $menu = @(Get-AppWindow -Session $s -Class '*Window.20808*' | Where-Object { $_.Title -eq '' -and $_.Handle -ne $win.Handle }) | Select-Object -First 1
     }
-    if ($null -eq $menu) { Add-Result 'DPI-02' $false '右クリックのメニューが出ない'; return }
+    if ($null -eq $menu) { Add-Result 'DPIH-02' $false '右クリックのメニューが出ない'; return }
     try {
-        [void](Save-WindowImage -Handle $menu.Handle -Path (Join-Path $s.ShotsDir 'dpi-02-menu.png'))
+        [void](Save-WindowImage -Handle $menu.Handle -Path (Join-Path $s.ShotsDir 'dpih-02-menu.png'))
         $dpi = Get-WindowDpi -Handle $menu.Handle
         $items = @(Get-MsaaChildren -Handle $menu.Handle -Max 40 | Where-Object { $_.Name -and $_.Height -gt 0 })
-        if ($items.Count -eq 0) { Add-Result 'DPI-02' $false 'メニューの項目を読めない'; return }
+        if ($items.Count -eq 0) { Add-Result 'DPIH-02' $false 'メニューの項目を読めない'; return }
         # 項目の高さは、9pt で 96 DPI なら 22 px（拡大率の違う DPI のままなら、その比だけ大きい。150% → 100% で 32 px 前後）
         $height = ConvertTo-Logical ([int](($items | Measure-Object -Property Height -Maximum).Maximum)) $dpi
-        Add-Result 'DPI-02' ($height -ge 18 -and $height -le 25) ("メニューの項目の高さ {0} px（{1} 項目。メニューの窓 {2}x{3}、DPI {4}。96 DPI に直して {5}。18〜25 のはず）" -f
+        Add-Result 'DPIH-02' ($height -ge 18 -and $height -le 25) ("メニューの項目の高さ {0} px（{1} 項目。メニューの窓 {2}x{3}、DPI {4}。96 DPI に直して {5}。18〜25 のはず）" -f
             (($items | Measure-Object -Property Height -Maximum).Maximum), $items.Count, $menu.Width, $menu.Height, $dpi, $height)
     } finally {
         Send-PostedKey -Handle $menu.Handle -Key Esc
