@@ -1,5 +1,6 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Platform
 
 ' エクスプローラウィンドウのサイドバーのフォルダのツリーでのファイル操作（02 §4.1。M4-159）: ドライブ／ネットワークの節とピンの下（M4-258）のフォルダの項目の Delete・Ctrl+D
@@ -38,24 +39,57 @@ Partial Public Class ExplorerForm
     ''' Ctrl+V と Alt+Enter だけ（07 §1 の 413）。当てはまらなければ Nothing。
     ''' </summary>
     Private Function TreeFileOperationKeyAction(node As TreeNode, keyData As Keys) As MethodInvoker
-        Dim path As String = DriveTreePath(node)
-        If path Is Nothing Then Return Nothing
+        Dim key As SidebarKey
+        If Not TryGetSidebarKey(keyData, key) Then Return Nothing
+        Return TreeFolderKeyInvoker(node, SidebarKeyActions.FileOperationAction(SidebarKindOf(node), False, key))
+    End Function
+
+    ''' <summary>
+    ''' サイドバーのキー（コマンドキーの段）。Core の <see cref="SidebarKeyActions"/> が扱うキー（Ctrl+V・Alt+Enter・Delete・Ctrl+D・Shift+Delete・Ctrl+C・
+    ''' Ctrl+X・F2）なら True。それ以外のキーは、振り分けに渡さない。
+    ''' </summary>
+    Private Shared Function TryGetSidebarKey(keyData As Keys, ByRef key As SidebarKey) As Boolean
         Select Case keyData
             Case Keys.Control Or Keys.V
-                Return Sub() PasteIntoTreeFolder(path)
+                key = SidebarKey.CtrlV
             Case Keys.Alt Or Keys.Enter
-                Return Sub() ShowShellProperties(New List(Of String) From {path})
-        End Select
-        If IsDriveTreeRoot(node) Then Return Nothing
-        Select Case keyData
-            Case Keys.Delete, Keys.Control Or Keys.D
-                Return Sub() DeleteTreeFolder(path, toRecycleBin:=True)
+                key = SidebarKey.AltEnter
+            Case Keys.Delete
+                key = SidebarKey.Delete
+            Case Keys.Control Or Keys.D
+                key = SidebarKey.CtrlD
             Case Keys.Shift Or Keys.Delete
-                Return Sub() DeleteTreeFolder(path, toRecycleBin:=False)
-            Case Keys.Control Or Keys.C, Keys.Control Or Keys.X
-                Dim cut As Boolean = keyData = (Keys.Control Or Keys.X)
-                Return Sub() CopyTreeFolder(path, cut)
+                key = SidebarKey.ShiftDelete
+            Case Keys.Control Or Keys.C
+                key = SidebarKey.CtrlC
+            Case Keys.Control Or Keys.X
+                key = SidebarKey.CtrlX
             Case Keys.F2
+                key = SidebarKey.F2
+            Case Else
+                Return False
+        End Select
+        Return True
+    End Function
+
+    ''' <summary>ツリーのフォルダ・ドライブ・共有の項目 node への、Core が決めたキーの動きの処理（当てはまらなければ Nothing）。</summary>
+    Private Function TreeFolderKeyInvoker(node As TreeNode, action As SidebarKeyAction) As MethodInvoker
+        Dim path As String = DriveTreePath(node)
+        If path Is Nothing Then Return Nothing
+        Select Case action
+            Case SidebarKeyAction.PasteIntoTreeFolder
+                Return Sub() PasteIntoTreeFolder(path)
+            Case SidebarKeyAction.ShowProperties
+                Return Sub() ShowShellProperties(New List(Of String) From {path})
+            Case SidebarKeyAction.DeleteTreeFolderToRecycleBin
+                Return Sub() DeleteTreeFolder(path, toRecycleBin:=True)
+            Case SidebarKeyAction.DeleteTreeFolderPermanently
+                Return Sub() DeleteTreeFolder(path, toRecycleBin:=False)
+            Case SidebarKeyAction.CopyTreeFolder
+                Return Sub() CopyTreeFolder(path, False)
+            Case SidebarKeyAction.CutTreeFolder
+                Return Sub() CopyTreeFolder(path, True)
+            Case SidebarKeyAction.RenameTreeFolder
                 Return Sub() BeginTreeRename(node)
         End Select
         Return Nothing

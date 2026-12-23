@@ -1127,30 +1127,47 @@ Partial Public Class ExplorerForm
     Private Sub SidebarTree_PinKeys(sender As Object, e As KeyEventArgs) Handles SidebarTree.KeyDown
         Dim node As TreeNode = SidebarTree.SelectedNode
         If node Is Nothing OrElse e.Modifiers <> Keys.None Then Return
+        ' キーごとの動きは Core の SidebarKeyActions.PinKeyAction（M4-353c）。節ごとに、その置き場所を読めているときだけ（ピンを読めなくても、
+        ' よく使う・最近使ったは扱う）
+        Dim key As SidebarKey
         Select Case e.KeyCode
             Case Keys.F2
-                If _watchedPins IsNot Nothing AndAlso BeginSidebarEdit(node) Then e.Handled = True
+                key = SidebarKey.F2
             Case Keys.Delete
-                ' 節ごとに、その置き場所を読めているときだけ（ピンを読めなくても、よく使う・最近使ったは扱う）
-                If IsFrequentNode(node) Then
-                    ' よく使うの項目は、よく使うから外す（M1-96）
-                    e.Handled = True
-                    HideFrequent(node)
-                ElseIf IsRecentNode(node) Then
-                    ' 最近使ったの項目は、履歴から削除（M1-96a）
-                    e.Handled = True
-                    RemoveRecent(node)
-                ElseIf _watchedPins Is Nothing Then
-                    Return
-                ElseIf TryCast(node.Tag, SidebarGroup) IsNot Nothing Then
-                    e.Handled = True
-                    DeletePinGroup(node)
-                ElseIf IsPinNode(node) Then
-                    e.Handled = True
-                    UnpinNode(node)
-                End If
+                key = SidebarKey.Delete
+            Case Else
+                Return
+        End Select
+        Select Case SidebarKeyActions.PinKeyAction(SidebarKindOf(node), _watchedPins IsNot Nothing, key)
+            Case SidebarKeyAction.RenameInPlace
+                If BeginSidebarEdit(node) Then e.Handled = True
+            Case SidebarKeyAction.HideFrequent
+                ' よく使うの項目は、よく使うから外す（M1-96）
+                e.Handled = True
+                HideFrequent(node)
+            Case SidebarKeyAction.RemoveRecent
+                ' 最近使ったの項目は、履歴から削除（M1-96a）
+                e.Handled = True
+                RemoveRecent(node)
+            Case SidebarKeyAction.DeletePinGroup
+                e.Handled = True
+                DeletePinGroup(node)
+            Case SidebarKeyAction.Unpin
+                e.Handled = True
+                UnpinNode(node)
         End Select
     End Sub
+
+    ''' <summary>node の種類（キーの振り分けの入力。Core の <see cref="SidebarKeyActions"/>。よく使う・最近使ったの項目、グループ、ピン、ツリーのフォルダ・ドライブ・共有の順に見る）。</summary>
+    Private Function SidebarKindOf(node As TreeNode) As SidebarNodeKind
+        If node Is Nothing Then Return SidebarNodeKind.Other
+        If IsFrequentNode(node) Then Return SidebarNodeKind.Frequent
+        If IsRecentNode(node) Then Return SidebarNodeKind.Recent
+        If TryCast(node.Tag, SidebarGroup) IsNot Nothing Then Return SidebarNodeKind.PinGroup
+        If IsPinNode(node) Then Return SidebarNodeKind.Pin
+        If DriveTreePath(node) IsNot Nothing Then Return If(IsDriveTreeRoot(node), SidebarNodeKind.DriveRoot, SidebarNodeKind.TreeFolder)
+        Return SidebarNodeKind.Other
+    End Function
 
     ''' <summary>
     ''' グループの見出しの名前か、ピンの別名（M1-94b）を、その場で編集し始める（どちらでもなければ False）。ピンは、別名があれば別名、なければ名前から編集する

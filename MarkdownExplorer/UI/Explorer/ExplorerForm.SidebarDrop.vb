@@ -1,4 +1,5 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Platform
 
 ' エクスプローラウィンドウのサイドバーへのドロップと貼り付け（02 §4.1・§4.2・§5.4。M4-158）: ドライブ／ネットワークの節とピンの下（M4-258）のフォルダ・ドライブ・共有、ピン留めした
@@ -173,7 +174,10 @@ Partial Public Class ExplorerForm
         If Not SidebarTree.Focused OrElse SidebarTree.SelectedNode Is Nothing Then Return Nothing
         If keyData = (Keys.Control Or Keys.V) Then
             Dim entry As SidebarEntry = QuickAccessFolderEntry(SidebarTree.SelectedNode)
-            If entry IsNot Nothing Then Return Sub() PasteIntoQuickAccess(entry)
+            ' ピン・よく使う・最近使ったのフォルダの項目への貼り付けは、Core の SidebarKeyActions.FileOperationAction（M4-353c）
+            If entry IsNot Nothing AndAlso SidebarKeyActions.FileOperationAction(SidebarKindOf(SidebarTree.SelectedNode), True, SidebarKey.CtrlV) = SidebarKeyAction.PasteIntoQuickAccessFolder Then
+                Return Sub() PasteIntoQuickAccess(entry)
+            End If
         End If
         Return TreeFileOperationKeyAction(SidebarTree.SelectedNode, keyData)
     End Function
