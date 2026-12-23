@@ -40,6 +40,24 @@ Partial Class ExplorerForm
     ''' </summary>
     Private ReadOnly _previewHandoff As New PreviewHandoff()
 
+    ''' <summary>Markdown の変換の取り消し（選択が替わったら取り消す。B-MD-02 のプレビューの分。M4-324）。</summary>
+    Private _previewConvertCancel As Threading.CancellationTokenSource
+
+    ''' <summary>前の変換を取り消し、新しい変換の取り消しの印を返す。</summary>
+    Private Function BeginPreviewConversion() As Threading.CancellationToken
+        CancelPreviewConversion()
+        Dim cancel As New Threading.CancellationTokenSource()
+        _previewConvertCancel = cancel
+        Return cancel.Token
+    End Function
+
+    Private Sub CancelPreviewConversion()
+        Dim cancel As Threading.CancellationTokenSource = _previewConvertCancel
+        _previewConvertCancel = Nothing
+        ' 裏の変換が印を使い続けうるので、Dispose はしない（時計を持たないので放っておいてよい）
+        If cancel IsNot Nothing Then cancel.Cancel()
+    End Sub
+
     ''' <summary>version の版のプレビューを出し終えた（知らせ・ファイル情報・文書・画像を出した、前の表示を残すと決めた）。古い版なら何もしない。</summary>
     Private Sub MarkPreviewComplete(version As Integer)
         _previewHandoff.Complete(version, _previewVersion)
@@ -159,6 +177,7 @@ Partial Class ExplorerForm
             _previewVersion += 1
             ' zip から取り出しているプレビューもやめる（M4-108）
             CancelArchivePreview()
+            CancelPreviewConversion()
             ' 自動リロード（M2-44a）をやめる（表示中のファイルの知らせも受けない）
             _previewReload.StopWatching()
             _previewReload.SetDocument(Nothing)
@@ -563,6 +582,7 @@ Partial Class ExplorerForm
             _previewVersion += 1
             ' 選択が替わったら、zip から取り出しているプレビューをすぐやめる（待ちの間も取り出し続けない。02 §5.6。M4-108）
             CancelArchivePreview()
+            CancelPreviewConversion()
             Dim version As Integer = _previewVersion
             If Not Await _previewScheduler.WaitAsync() OrElse IsDisposed OrElse version <> _previewVersion Then Return
             ' 待つ間に、いま出しているものへ戻した（読み直さない）
@@ -950,7 +970,8 @@ Partial Class ExplorerForm
             Dim hardLineBreaks As Boolean = AppServices.Settings.Viewer.HardLineBreaks
             Dim externalImages As Boolean = _previewExternalImages
             Dim converting As Long = Stopwatch.GetTimestamp()
-            Dim html As String = Await Task.Run(Function() MarkdownConverter.ToSafeHtml(read.Text, path, allowExternalImages:=externalImages, hardLineBreaks:=hardLineBreaks))
+            Dim token As Threading.CancellationToken = BeginPreviewConversion()
+            Dim html As String = Await Task.Run(Function() MarkdownConverter.ToSafeHtml(read.Text, path, allowExternalImages:=externalImages, hardLineBreaks:=hardLineBreaks, cancellation:=token), token)
             Dim convertMilliseconds As Double = RenderTiming.Since(converting)
             If IsDisposed OrElse version <> _previewVersion Then Return
             ' 本文が参照する画像の判定（UNC の共有）に使うので、ページに出す前に設定する
@@ -960,6 +981,8 @@ Partial Class ExplorerForm
             ' 本文検索の結果なら、語を強調して最初の一致へ移る（自動リロード・F5 では強調し直してスクロールは保つ。02 §3.9。M3-09a）
             RequestPreviewHighlight(path, version, scroll:=Not keepScroll)
             MarkPreviewComplete(version)
+        Catch ex As OperationCanceledException
+            ' 選択が替わって、変換を取り消した（新しい表示が出す）
         Catch ex As DocumentTooComplexException
             ShowPreviewNotice(version, "入れ子が深すぎるので、表示できません。")
         Catch ex As Exception When LocationChecker.IsExpected(ex)
@@ -1099,7 +1122,7 @@ Partial Class ExplorerForm
                     Dim converting As Long = Stopwatch.GetTimestamp()
                     Dim html As String = Nothing
                     Try
-                        html = Await Task.Run(Function() MarkdownConverter.ToSafeHtml(read.Text, readmePath, allowExternalImages:=externalImages, hardLineBreaks:=hardLineBreaks))
+                        html = Await Task.Run(Function() MarkdownConverter.ToSafeHtml(read.Text, readmePath, allowExternalImages:=externalImages, hardLineBreaks:=hardLineBreaks, cancellation:=token), token)
                     Catch ex As DocumentTooComplexException
                         ' 入れ子が深すぎる README は、中身の一覧にする
                         AppServices.Log.Write(LogLevel.Info, "プレビューで README を変換できなかった（入れ子が深すぎる）: " & readmePath)
@@ -1263,6 +1286,7 @@ Partial Class ExplorerForm
         _previewScheduler.Cancel()
         ' zip から取り出しているプレビューもやめる（M4-108）
         CancelArchivePreview()
+        CancelPreviewConversion()
         ' OS のプレビューハンドラの表示を終えて、ハンドラ専用のスレッドを終える（M4-134）
         DisposeHandlerHost()
     End Sub
