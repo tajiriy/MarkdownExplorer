@@ -29,15 +29,19 @@ Friend NotInheritable Class SettingBinding(Of T)
     Private ReadOnly _getControl As Func(Of T)
     Private ReadOnly _setControl As Action(Of T)
     Private ReadOnly _onlyIfChanged As Boolean
+    Private ReadOnly _importable As Boolean
     Private _loaded As T
 
+    ''' <param name="importable">False なら、設定のインポートでは欄を触らない（端末ごとの値など。<see cref="SettingsTransfer.Merge"/> が取り込まない項目）。</param>
     ''' <param name="onlyIfChanged">True なら、欄を変えていないときは設定に書かない（設定ファイルの知らない値を、ほかの項目の適用で消さないため）。</param>
-    Public Sub New(read As Func(Of AppSettings, T), write As Action(Of AppSettings, T), getControl As Func(Of T), setControl As Action(Of T), onlyIfChanged As Boolean)
+    Public Sub New(read As Func(Of AppSettings, T), write As Action(Of AppSettings, T), getControl As Func(Of T), setControl As Action(Of T), onlyIfChanged As Boolean,
+                   Optional importable As Boolean = True)
         _read = read
         _write = write
         _getControl = getControl
         _setControl = setControl
         _onlyIfChanged = onlyIfChanged
+        _importable = importable
     End Sub
 
     Public Sub Load(settings As AppSettings) Implements ISettingBinding.Load
@@ -46,6 +50,7 @@ Friend NotInheritable Class SettingBinding(Of T)
     End Sub
 
     Public Sub Import(settings As AppSettings) Implements ISettingBinding.Import
+        If Not _importable Then Return
         _setControl(_read(settings))
     End Sub
 
@@ -69,20 +74,20 @@ Friend NotInheritable Class SettingBindings
     End Sub
 
     Public Shared Function CheckBox(box As CheckBox, read As Func(Of AppSettings, Boolean), write As Action(Of AppSettings, Boolean),
-                                    Optional onlyIfChanged As Boolean = False) As ISettingBinding
-        Return New SettingBinding(Of Boolean)(read, write, Function() box.Checked, Sub(value) box.Checked = value, onlyIfChanged)
+                                    Optional onlyIfChanged As Boolean = False, Optional importable As Boolean = True) As ISettingBinding
+        Return New SettingBinding(Of Boolean)(read, write, Function() box.Checked, Sub(value) box.Checked = value, onlyIfChanged, importable)
     End Function
 
     ''' <summary>数値の欄。読み込んだ値が範囲の外なら、欄には範囲に収めた値を入れる（読み込んだ値は元のまま覚える）。</summary>
     Public Shared Function Number(upDown As NumericUpDown, read As Func(Of AppSettings, Integer), write As Action(Of AppSettings, Integer),
-                                  Optional onlyIfChanged As Boolean = False) As ISettingBinding
+                                  Optional onlyIfChanged As Boolean = False, Optional importable As Boolean = True) As ISettingBinding
         Return New SettingBinding(Of Integer)(read, write, Function() CInt(upDown.Value),
-                                              Sub(value) upDown.Value = Math.Max(upDown.Minimum, Math.Min(upDown.Maximum, value)), onlyIfChanged)
+                                              Sub(value) upDown.Value = Math.Max(upDown.Minimum, Math.Min(upDown.Maximum, value)), onlyIfChanged, importable)
     End Function
 
     ''' <summary>選ぶ欄。choices は、欄の Items と同じ順の値（見つからなければ先頭を選ぶ）。</summary>
     Public Shared Function Choice(Of T)(combo As ComboBox, choices As IReadOnlyList(Of T), read As Func(Of AppSettings, T), write As Action(Of AppSettings, T),
-                                        Optional onlyIfChanged As Boolean = False) As ISettingBinding
+                                        Optional onlyIfChanged As Boolean = False, Optional importable As Boolean = True) As ISettingBinding
         Return New SettingBinding(Of T)(read, write,
                                         Function()
                                             Dim index As Integer = combo.SelectedIndex
@@ -98,12 +103,12 @@ Friend NotInheritable Class SettingBindings
                                                 End If
                                             Next
                                             combo.SelectedIndex = index
-                                        End Sub, onlyIfChanged)
+                                        End Sub, onlyIfChanged, importable)
     End Function
 
     Public Shared Function Text(box As TextBox, read As Func(Of AppSettings, String), write As Action(Of AppSettings, String),
-                                Optional onlyIfChanged As Boolean = False) As ISettingBinding
-        Return New SettingBinding(Of String)(read, write, Function() box.Text, Sub(value) box.Text = If(value, ""), onlyIfChanged)
+                                Optional onlyIfChanged As Boolean = False, Optional importable As Boolean = True) As ISettingBinding
+        Return New SettingBinding(Of String)(read, write, Function() box.Text, Sub(value) box.Text = If(value, ""), onlyIfChanged, importable)
     End Function
 
 End Class

@@ -122,4 +122,60 @@ Public Class SettingBindingTests
         End Using
     End Sub
 
+    ''' <summary>プレビューのページ: 読み込んで何も触らずに適用しても、設定は変わらない。</summary>
+    <TestMethod>
+    Public Sub PreviewPageApplyWithoutChangesLeavesSettingsUnchanged()
+        Using page As New PreviewSettingsPage()
+            Dim settings As New AppSettings()
+            settings.Preview.DisplayLimitKilobytes = 777
+            settings.Preview.DelayMilliseconds = 150
+            settings.Preview.LoadExternalImages = True
+            settings.Preview.UsePreviewHandlers = False
+            settings.Explorer.PreviewPosition = PreviewPosition.Bottom
+            Dim before As String = Text(settings)
+            page.LoadFrom(settings)
+            Assert.IsFalse(page.IsDirty)
+            page.ApplyTo(settings)
+            Assert.AreEqual(before, Text(settings))
+        End Using
+    End Sub
+
+    ''' <summary>プレビューのページ: 1 つ変えて適用すると、その項目だけが変わる。位置は触っていなければ、ほかで変わった値を上書きしない。</summary>
+    <TestMethod>
+    Public Sub PreviewPageApplyChangesOnlyTheChangedItem()
+        Using page As New PreviewSettingsPage()
+            Dim settings As New AppSettings()
+            page.LoadFrom(settings)
+            page.ReadmeCheckBox.Checked = Not settings.Preview.ShowFolderReadme
+            Assert.IsTrue(page.IsDirty)
+            Dim target As New AppSettings()
+            target.Explorer.PreviewPosition = PreviewPosition.Bottom
+            Dim expected As String = Text(target)
+            page.ApplyTo(target)
+            Assert.AreEqual(Not settings.Preview.ShowFolderReadme, target.Preview.ShowFolderReadme)
+            Assert.AreEqual(PreviewPosition.Bottom, target.Explorer.PreviewPosition)
+            target.Preview.ShowFolderReadme = settings.Preview.ShowFolderReadme
+            Assert.AreEqual(expected, Text(target))
+        End Using
+    End Sub
+
+    ''' <summary>プレビューのページ: インポートで、PC ごとの値（OS のプレビューハンドラ・残す時間）は触らない。</summary>
+    <TestMethod>
+    Public Sub PreviewPageImportSkipsDeviceSpecificItems()
+        Using page As New PreviewSettingsPage()
+            Dim settings As New AppSettings()
+            page.LoadFrom(settings)
+            Dim imported As New AppSettings()
+            imported.Preview.DelayMilliseconds = 333
+            imported.Preview.UsePreviewHandlers = Not settings.Preview.UsePreviewHandlers
+            imported.Preview.KeepHandlerMinutes = settings.Preview.KeepHandlerMinutes + 1
+            page.ImportFrom(imported)
+            Dim target As New AppSettings()
+            page.ApplyTo(target)
+            Assert.AreEqual(333, target.Preview.DelayMilliseconds)
+            Assert.AreEqual(settings.Preview.UsePreviewHandlers, target.Preview.UsePreviewHandlers)
+            Assert.AreEqual(settings.Preview.KeepHandlerMinutes, target.Preview.KeepHandlerMinutes)
+        End Using
+    End Sub
+
 End Class

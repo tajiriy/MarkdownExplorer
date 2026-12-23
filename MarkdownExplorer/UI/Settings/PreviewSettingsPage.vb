@@ -16,25 +16,29 @@ Public Class PreviewSettingsPage
 
     ''' <summary>読み込んだときの値（変更があるかを比べる）。</summary>
     Private _loadedPosition As PreviewPosition
-    Private _loadedLimit As Integer
-    Private _loadedDelay As Integer
-    Private _loadedReadme As Boolean
-    Private _loadedImages As Boolean
-    Private _loadedHandlers As Boolean
-    Private _loadedKeep As Integer
     Private _loadedExtensions As New List(Of String)()
+
+    ''' <summary>数値とチェックボックスの項目ごとの束ね（M4-358c）。位置と拡張子の入力は、ページで扱う。</summary>
+    Private ReadOnly _bindings As ISettingBinding()
 
     Public Sub New()
         InitializeComponent()
+        ' OS のプレビューハンドラで表示するか・表示の後もアプリを残す時間は PC ごとの値なので、設定のインポートでは触らない（02 §10）
+        _bindings = {
+            SettingBindings.Number(LimitUpDown, Function(s) s.Preview.DisplayLimitKilobytes, Sub(s, v) s.Preview.DisplayLimitKilobytes = v),
+            SettingBindings.Number(DelayUpDown, Function(s) s.Preview.DelayMilliseconds, Sub(s, v) s.Preview.DelayMilliseconds = v),
+            SettingBindings.CheckBox(ReadmeCheckBox, Function(s) s.Preview.ShowFolderReadme, Sub(s, v) s.Preview.ShowFolderReadme = v),
+            SettingBindings.CheckBox(ImagesCheckBox, Function(s) s.Preview.LoadExternalImages, Sub(s, v) s.Preview.LoadExternalImages = v),
+            SettingBindings.CheckBox(HandlersCheckBox, Function(s) s.Preview.UsePreviewHandlers, Sub(s, v) s.Preview.UsePreviewHandlers = v, importable:=False),
+            SettingBindings.Number(KeepUpDown, Function(s) s.Preview.KeepHandlerMinutes, Sub(s, v) s.Preview.KeepHandlerMinutes = v, importable:=False)
+        }
     End Sub
 
     Public Event DirtyChanged As EventHandler Implements ISettingsPage.DirtyChanged
 
     Public ReadOnly Property IsDirty As Boolean Implements ISettingsPage.IsDirty
         Get
-            Return SelectedPosition() <> _loadedPosition OrElse CInt(LimitUpDown.Value) <> _loadedLimit OrElse CInt(DelayUpDown.Value) <> _loadedDelay OrElse
-                   ReadmeCheckBox.Checked <> _loadedReadme OrElse ImagesCheckBox.Checked <> _loadedImages OrElse HandlersCheckBox.Checked <> _loadedHandlers OrElse
-                   CInt(KeepUpDown.Value) <> _loadedKeep OrElse ExtensionsChanged()
+            Return SelectedPosition() <> _loadedPosition OrElse _bindings.Any(Function(binding) binding.IsDirty) OrElse ExtensionsChanged()
         End Get
     End Property
 
@@ -50,20 +54,11 @@ Public Class PreviewSettingsPage
         Try
             Dim preview As PreviewSettings = settings.Preview
             _loadedPosition = settings.Explorer.PreviewPosition
-            _loadedLimit = preview.DisplayLimitKilobytes
-            _loadedDelay = preview.DelayMilliseconds
-            _loadedReadme = preview.ShowFolderReadme
-            _loadedImages = preview.LoadExternalImages
-            _loadedHandlers = preview.UsePreviewHandlers
-            _loadedKeep = preview.KeepHandlerMinutes
             _loadedExtensions = New List(Of String)(preview.TextExtensions)
             ShowPosition(_loadedPosition)
-            LimitUpDown.Value = Clamp(LimitUpDown, _loadedLimit)
-            DelayUpDown.Value = Clamp(DelayUpDown, _loadedDelay)
-            ReadmeCheckBox.Checked = _loadedReadme
-            ImagesCheckBox.Checked = _loadedImages
-            HandlersCheckBox.Checked = _loadedHandlers
-            KeepUpDown.Value = Clamp(KeepUpDown, _loadedKeep)
+            For Each binding As ISettingBinding In _bindings
+                binding.Load(settings)
+            Next
             ShowKeepEnabled()
             ExtensionsTextBox.Text = String.Join(" ", _loadedExtensions)
         Finally
@@ -92,15 +87,11 @@ Public Class PreviewSettingsPage
         ' 位置は、このページで変えたときだけ書く（開いている間にツールバーで替えた値を、古い値で上書きしない。07 §1 #324）
         Dim position As PreviewPosition = SelectedPosition()
         If position <> _loadedPosition Then settings.Explorer.PreviewPosition = position
-        Dim preview As PreviewSettings = settings.Preview
-        preview.DisplayLimitKilobytes = CInt(LimitUpDown.Value)
-        preview.DelayMilliseconds = CInt(DelayUpDown.Value)
-        preview.ShowFolderReadme = ReadmeCheckBox.Checked
-        preview.LoadExternalImages = ImagesCheckBox.Checked
-        preview.UsePreviewHandlers = HandlersCheckBox.Checked
-        preview.KeepHandlerMinutes = CInt(KeepUpDown.Value)
+        For Each binding As ISettingBinding In _bindings
+            binding.Apply(settings)
+        Next
         ' 確かめた後なので、拡張子にできない語はない。リストは入れ替える（ほかの所が読んでいる間に、中身を変えない）
-        preview.TextExtensions = ExtensionLists.Parse(ExtensionsTextBox.Text, New List(Of String)())
+        settings.Preview.TextExtensions = ExtensionLists.Parse(ExtensionsTextBox.Text, New List(Of String)())
     End Sub
 
     ''' <summary>
@@ -109,10 +100,9 @@ Public Class PreviewSettingsPage
     ''' </summary>
     Friend Sub ImportFrom(settings As AppSettings) Implements ISettingsPage.ImportFrom
         Dim preview As PreviewSettings = settings.Preview
-        LimitUpDown.Value = Clamp(LimitUpDown, preview.DisplayLimitKilobytes)
-        DelayUpDown.Value = Clamp(DelayUpDown, preview.DelayMilliseconds)
-        ReadmeCheckBox.Checked = preview.ShowFolderReadme
-        ImagesCheckBox.Checked = preview.LoadExternalImages
+        For Each binding As ISettingBinding In _bindings
+            binding.Import(settings)
+        Next
         ExtensionsTextBox.Text = String.Join(" ", preview.TextExtensions)
         RaiseEvent DirtyChanged(Me, EventArgs.Empty)
     End Sub
@@ -202,11 +192,6 @@ Public Class PreviewSettingsPage
         BottomRadioButton.Checked = position = PreviewPosition.Bottom
         RightRadioButton.Checked = Not BottomRadioButton.Checked
     End Sub
-
-    ''' <summary>value を、上下の範囲に収める（設定ファイルで範囲に収めているが、念のため）。</summary>
-    Private Shared Function Clamp(upDown As NumericUpDown, value As Integer) As Decimal
-        Return Math.Max(upDown.Minimum, Math.Min(upDown.Maximum, CDec(value)))
-    End Function
 
     ''' <summary>表示の後もアプリを残す時間は、OS のプレビューハンドラで表示するときだけ選べる（02 §10）。</summary>
     Private Sub ShowKeepEnabled()
