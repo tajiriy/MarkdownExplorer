@@ -3,6 +3,7 @@ Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Notices
 Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Core.Settings
 Imports MarkdownExplorer.Core.Viewer
@@ -224,7 +225,7 @@ Partial Class ViewerForm
     ''' <summary>強調を付け始めた回数（古い照合の結果は出さない）。</summary>
     Private _bodyVersion As Integer
 
-    ''' <summary>ステータスバーの本文検索の知らせの頭（この知らせのときだけ、消すときに消す）。</summary>
+    ''' <summary>ステータスバーの本文検索の知らせの頭（知らせの文の書き出し。消すかは持ち主 <see cref="StatusNoticeOwner.BodySearch"/> で見分ける）。</summary>
     Private Const BodyNoticePrefix As String = "本文検索の"
 
     ''' <summary>今の文書で強調する本文検索の語を決める（Nothing・空なら強調しない）。語が替わったら、前の強調の知らせを消す。</summary>
@@ -292,11 +293,11 @@ Partial Class ViewerForm
             If matches.Count = 0 Then
                 ' 取り込んだ後に書き換わった・表示されない所にだけある（リンクの URL など）。先頭のまま知らせる
                 _page.ClearFind()
-                MessageLabel.PlainText = BodyNoticePrefix & "語が、表示した文書に見つかりません"
+                MessageLabel.ShowOwned(BodyNoticePrefix & "語が、表示した文書に見つかりません", StatusNoticeOwner.BodySearch)
                 Return
             End If
             _page.ShowFindHits(find.Sequence, find.TextLength, matches, _bodyIndex, scroll)
-            MessageLabel.PlainText = BodyMatchText()
+            MessageLabel.ShowOwned(BodyMatchText(), StatusNoticeOwner.BodySearch)
         Catch ex As Exception
             ' 想定外（記録する。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 本文検索の語を強調できなかった", ex)
@@ -309,7 +310,7 @@ Partial Class ViewerForm
         If count = 0 OrElse _find Is Nothing OrElse _page Is Nothing Then Return
         _bodyIndex = (_bodyIndex + If(forward, 1, -1) + count) Mod count
         _page.MoveFind(_find.Sequence, _bodyIndex)
-        MessageLabel.PlainText = BodyMatchText()
+        MessageLabel.ShowOwned(BodyMatchText(), StatusNoticeOwner.BodySearch)
     End Sub
 
     ''' <summary>「本文検索の一致: m / n」（5,000 件を超えたら「m / 5000+」）。</summary>
@@ -330,7 +331,7 @@ Partial Class ViewerForm
 
     ''' <summary>ステータスバーの知らせが本文検索のものなら消す。</summary>
     Private Sub ClearBodyNotice()
-        If MessageLabel.PlainText.StartsWith(BodyNoticePrefix, StringComparison.Ordinal) Then MessageLabel.PlainText = ""
+        MessageLabel.ClearIfOwnedBy(StatusNoticeOwner.BodySearch)
     End Sub
 
 End Class

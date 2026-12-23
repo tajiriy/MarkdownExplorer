@@ -4,6 +4,7 @@ Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.Editing
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Notices
 Imports MarkdownExplorer.Core.Viewer
 Imports MarkdownExplorer.Platform
 
@@ -203,7 +204,7 @@ Partial Public Class ViewerForm
             _titleDirty = dirty
             ShowTitle()
             ' また直し始めたら、前の「保存しました」は消す
-            If dirty AndAlso MessageLabel.PlainText = SavedText Then MessageLabel.PlainText = ""
+            If dirty Then MessageLabel.ClearIfOwnedBy(StatusNoticeOwner.Saved)
         End If
         UpdatePdfButton()
         UpdateShutdownBlock()
@@ -766,7 +767,7 @@ Partial Public Class ViewerForm
     Private Sub AfterChange(before As String, Optional started As Long = 0)
         Dim change As TextEdit = _edit.LastChange
         _find = Nothing
-        If MessageLabel.PlainText <> SavingText Then MessageLabel.PlainText = ""
+        If Not MessageLabel.IsOwnedBy(StatusNoticeOwner.Saving) Then MessageLabel.PlainText = ""
         RenderEdit(shift:=If(change Is Nothing, Nothing, LineShift.For(before, change)), started:=started)
         UpdateEditUi()
     End Sub
@@ -1424,7 +1425,7 @@ Partial Public Class ViewerForm
         End If
         Dim bytes As Byte() = encoded.Bytes
         Dim force As Boolean = False
-        MessageLabel.PlainText = SavingText
+        MessageLabel.ShowOwned(SavingText, StatusNoticeOwner.Saving)
         Try
             Do
                 Dim expected As Core.Editing.FileStamp = session.Stamp
@@ -1458,7 +1459,7 @@ Partial Public Class ViewerForm
                             ShowStatus(ViewerStatus.For(New DecodedText(session.Encoding, Nothing).EncodingName, bytes.LongLength, written.LastWriteTimeUtc.Value))
                         End If
                         ClearReloadNotice()
-                        MessageLabel.PlainText = SavedText
+                        MessageLabel.ShowOwned(SavedText, StatusNoticeOwner.Saved)
                         AppServices.Log.Write(LogLevel.Info, "ビューワ: 保存した: " & path)
                         Return True
                     Case EditableWriteOutcome.Changed
@@ -1472,7 +1473,7 @@ Partial Public Class ViewerForm
                 End Select
                 If IsDisposed OrElse _edit IsNot session Then Return False
                 force = True
-                MessageLabel.PlainText = SavingText
+                MessageLabel.ShowOwned(SavingText, StatusNoticeOwner.Saving)
             Loop
         Catch ex As Exception When LocationChecker.IsExpected(ex) OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
             ' 書けない（アクセス拒否・ほかのアプリが使用中・切断など。想定内）
@@ -1521,7 +1522,7 @@ Partial Public Class ViewerForm
             ShowStatus(ViewerStatus.For(New DecodedText(late.Session.Encoding, Nothing).EncodingName, late.Length, written.LastWriteTimeUtc.Value))
         End If
         ClearReloadNotice()
-        MessageLabel.PlainText = SavedText
+        MessageLabel.ShowOwned(SavedText, StatusNoticeOwner.Saved)
         AppServices.Log.Write(LogLevel.Info, "ビューワ: 時間切れの後に保存が終わった: " & _editPath)
         UpdateEditUi()
         ' 保存の間に見送った自動リロードは、ふつうの保存と同じく、終わってから行う
@@ -1533,7 +1534,7 @@ Partial Public Class ViewerForm
 
     ''' <summary>ステータスバーの「保存しています…」を消す（ほかの知らせなら残す）。</summary>
     Private Sub ClearSavingText()
-        If MessageLabel.PlainText = SavingText Then MessageLabel.PlainText = ""
+        MessageLabel.ClearIfOwnedBy(StatusNoticeOwner.Saving)
     End Sub
 
     ''' <summary>ビューワを前に出してから、ビューワを持ち主にしたメッセージボックスを出す（03 §2.3）。</summary>

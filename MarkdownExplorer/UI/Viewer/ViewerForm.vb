@@ -3,6 +3,7 @@ Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Notices
 Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Core.Settings
 Imports MarkdownExplorer.Core.Viewer
@@ -399,9 +400,9 @@ Public Class ViewerForm
             _page.SetStyle(_styleCss)
             Dim notice As String = snapshot.Notice
             If notice IsNot Nothing Then
-                MessageLabel.PlainText = notice
-            ElseIf MessageLabel.PlainText.StartsWith(UserStyleService.NoticePrefix, StringComparison.Ordinal) Then
-                MessageLabel.PlainText = ""
+                MessageLabel.ShowOwned(notice, StatusNoticeOwner.UserStyle)
+            Else
+                MessageLabel.ClearIfOwnedBy(StatusNoticeOwner.UserStyle)
             End If
         Catch ex As Exception
             ' 想定外（記録して、独自スタイルなしで続ける。Async Sub の外へ出さない）
@@ -1221,7 +1222,7 @@ Public Class ViewerForm
     Private _tocTips As TreeToolTipGuard
 
     ''' <summary>ステータスバーに出している自動リロードの知らせ（削除された・表示できなかった。読み込めたら消す。出していなければ Nothing）。</summary>
-    Private _reloadNotice As String
+    Private _reloadNotice As StatusNoticeTag
 
     ''' <summary>利用者が始めた読み込み（開く・F5）の版（読み込み中でなければ 0。その間は自動リロードを待たせる）。</summary>
     Private _userLoadVersion As Integer
@@ -1300,14 +1301,13 @@ Public Class ViewerForm
 
     ''' <summary>自動リロードの知らせを、ステータスバーに出す（読み込めたら消す）。</summary>
     Private Sub ShowReloadNotice(text As String)
-        MessageLabel.PlainText = text
-        _reloadNotice = MessageLabel.PlainText
+        _reloadNotice = MessageLabel.ShowOwned(text, StatusNoticeOwner.AutoReload)
     End Sub
 
     ''' <summary>自動リロードの知らせを消す（その後にほかの知らせ〔リンクなど〕を出していたら、そちらは残す）。</summary>
     Private Sub ClearReloadNotice()
         If _reloadNotice Is Nothing Then Return
-        If MessageLabel.PlainText = _reloadNotice Then MessageLabel.PlainText = ""
+        MessageLabel.ClearIfSame(_reloadNotice)
         _reloadNotice = Nothing
     End Sub
 
