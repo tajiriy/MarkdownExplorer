@@ -125,6 +125,7 @@
         Public Sub Push(entry As HistoryEntry)
             If _position < _entries.Count Then
                 _entries.RemoveRange(_position, _entries.Count - _position)
+                ' 保存した位置が、捨てるやり直しの組の先にあれば、その中身へはもうたどれない（保存するまで未保存のまま）
                 If _savedPosition > _position Then _savedPosition = -1
             End If
             _entries.Add(entry)
@@ -133,6 +134,7 @@
                 _entries.RemoveAt(0)
                 _dropped += 1
                 _position -= 1
+                ' 先頭の組を捨てると位置が 1 つ前へずれる。保存した位置が先頭（0）なら、その中身は履歴から消えたので、たどれない
                 _savedPosition = If(_savedPosition > 0, _savedPosition - 1, -1)
             End If
         End Sub

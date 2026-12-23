@@ -379,10 +379,12 @@ Public Class EditSessionTests
         For round As Integer = 1 To 200
             Dim session As EditSession = Start(source)
             Dim group As Integer = 1
+            Dim savedText As String = source
+            Dim saved As Boolean = False
             For op As Integer = 1 To 30
                 If session.Map Is Nothing Then session.SetMap(EditRendering.Check(session.Text, Token))
                 Dim map As EditMap = session.Map
-                Select Case random.Next(7)
+                Select Case random.Next(8)
                     Case 0, 1, 2
                         If map.Runs.Count > 0 Then
                             Dim run As Integer = random.Next(map.Runs.Count)
@@ -402,15 +404,34 @@ Public Class EditSessionTests
                         session.EndMerge()
                     Case 5
                         session.Undo()
+                    Case 6
+                        ' 保存（書き込みは省く。保存した中身を覚える）
+                        Dim point As SavePoint = session.BeginSave()
+                        session.CompleteSave(point, True, FileStamp.FromBytes(Text.Encoding.UTF8.GetBytes(point.Text)))
+                        savedText = point.Text
+                        saved = True
                     Case Else
                         session.Redo()
                 End Select
+                ' 未保存の印がなければ、保存した（読んだ）中身と同じ
+                If Not session.IsDirty Then Assert.AreEqual(savedText, session.Text, "round " & round & " op " & op)
             Next
+            ' いちばん先まで進めた中身を覚える（ランダムな操作の最後は、途中まで戻した所のこともある）
+            While session.CanRedo
+                Assert.AreEqual(HistoryOutcome.Applied, session.Redo())
+            End While
+            Dim finalText As String = session.Text
             While session.CanUndo
                 Assert.AreEqual(HistoryOutcome.Applied, session.Undo())
             End While
             Assert.AreEqual(source, session.Text, "round " & round)
-            Assert.IsFalse(session.IsDirty, "round " & round)
+            If Not saved Then Assert.IsFalse(session.IsDirty, "round " & round)
+            If Not session.IsDirty Then Assert.AreEqual(savedText, session.Text, "round " & round)
+            ' やり直しをくり返すと、戻す前のソースになる
+            While session.CanRedo
+                Assert.AreEqual(HistoryOutcome.Applied, session.Redo())
+            End While
+            Assert.AreEqual(finalText, session.Text, "redo round " & round)
         Next
     End Sub
 
@@ -511,6 +532,48 @@ Public Class EditSessionTests
         Type(tail, tailCell, "")
         Assert.IsTrue(tail.Text.EndsWith("1 | ", StringComparison.Ordinal) OrElse tail.Text.EndsWith("1 |", StringComparison.Ordinal), tail.Text)
         Assert.IsFalse(tail.Text.Contains("| 1"))
+    End Sub
+
+    ''' <summary>保存した後に同じランへ続けて打っても、保存した組とはまとめず、Ctrl+Z 1 回で保存した状態に戻る（未保存の印も消える。M4-290）。</summary>
+    <TestMethod>
+    Public Sub TypingAfterSaveUndoesToSavedState()
+        Dim session As EditSession = Start("abc")
+        Type(session, 0, "abcd", group:=1)
+        Dim point As SavePoint = session.BeginSave()
+        session.CompleteSave(point, True, FileStamp.FromBytes(Text.Encoding.UTF8.GetBytes(point.Text)))
+        Assert.IsFalse(session.IsDirty)
+        Type(session, 0, "abcde", group:=1)
+        Type(session, 0, "abcdef", group:=1)
+        Assert.IsTrue(session.IsDirty)
+        Assert.AreEqual(HistoryOutcome.Applied, session.Undo())
+        Assert.AreEqual("abcd", session.Text)
+        Assert.IsFalse(session.IsDirty)
+    End Sub
+
+    ''' <summary>履歴の上限（<see cref="EditSession.MaxHistory"/>）を超えて打つ・消すをくり返しても、戻せるだけ戻して落ちず、ソースが壊れない（M4-290）。</summary>
+    <TestMethod>
+    Public Sub UndoesBeyondHistoryLimitWithoutCorruption()
+        Dim session As EditSession = Start("a")
+        Dim group As Integer = 1
+        For i As Integer = 1 To EditSession.MaxHistory + 200
+            session.SetMap(EditRendering.Check(session.Text, Token))
+            session.EndMerge()
+            group += 1
+            Dim current As String = session.Map.Runs(0).Text
+            Type(session, 0, If(i Mod 3 = 0, current.Substring(0, current.Length - 1), current & "x"), group:=group)
+        Next
+        Dim steps As Integer = 0
+        While session.CanUndo
+            Assert.AreEqual(HistoryOutcome.Applied, session.Undo())
+            steps += 1
+        End While
+        Assert.AreEqual(EditSession.MaxHistory, steps)
+        Assert.IsTrue(session.Text.StartsWith("a", StringComparison.Ordinal))
+        Assert.IsTrue(session.IsDirty, "読んだ中身の組は捨てたので、保存した中身へはたどれない")
+        While session.CanRedo
+            Assert.AreEqual(HistoryOutcome.Applied, session.Redo())
+        End While
+        CollectionAssert.AreEqual({session.Text}, Reparsed(session))
     End Sub
 
 End Class

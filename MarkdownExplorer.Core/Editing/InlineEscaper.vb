@@ -102,31 +102,31 @@ Namespace Editing
         ''' <summary>
         ''' text の start から end の前までを、ソースに書く文字にする（needs が None でない文字の前に <c>\</c> を付ける。改行と NBSP は空白にする）。trimStart で
         ''' start が 0 なら先頭の空白を、trimEnd で end が文字の終わりなら後ろの空白を除く（ランがブロックの中身の始め・終わりにあるとき。表示されない。
-        ''' 行の終わりの 2 つ以上の空白は改行になり、行の始めの 4 つの空白はコードになるため）。lineBreaks なら（表のセルの文字のラン・足す行のセル。M4-228）、
+        ''' 行の終わりの 2 つ以上の空白は改行になり、行の始めの 4 つの空白はコードになるため）。inTableCell なら（表のセルの文字のラン・足す行のセル。M4-228）、
         ''' 改行（LF）を <see cref="LineBreakTag"/> にし（見えている文字は改行のまま。ソースの 4 文字に対応させる）、先頭の改行は除かない（後ろの改行は、
         ''' セルの終わりの <c>&lt;br&gt;</c> が表示されないので、空白と同じく除く）。trimEndBreaks で end が文字の終わりなら、trimEnd でなくても、後ろの
         ''' 空白に改行があれば、その空白ごと除く（表のセルの見えている中身の終わり。後ろに見えない印だけがあるラン。M4-232）。結果は、ソースに書く文字と、
         ''' 見えている文字と、見えている文字ごとのソースの文字数。
         ''' </summary>
         Public Shared Function Write(text As String, start As Integer, [end] As Integer, needs As EscapeNeed(), trimStart As Boolean, trimEnd As Boolean,
-                                     Optional lineBreaks As Boolean = False, Optional trimEndBreaks As Boolean = False) As EscapedText
+                                     Optional inTableCell As Boolean = False, Optional trimEndBreaks As Boolean = False) As EscapedText
             If text Is Nothing Then Throw New ArgumentNullException(NameOf(text))
             If needs Is Nothing OrElse needs.Length <> text.Length Then Throw New ArgumentException("文字ごとの印の数が合いません。", NameOf(needs))
             If start < 0 OrElse [end] > text.Length OrElse start > [end] Then Throw New ArgumentOutOfRangeException(NameOf(start))
             Dim first As Integer = start
             Dim last As Integer = [end]
             If trimStart AndAlso start = 0 Then
-                While first < last AndAlso IsBlank(text(first), lineBreaks) AndAlso Not (lineBreaks AndAlso text(first) = vbLf)
+                While first < last AndAlso IsBlank(text(first), inTableCell) AndAlso Not (inTableCell AndAlso text(first) = vbLf)
                     first += 1
                 End While
             End If
             If trimEnd AndAlso [end] = text.Length Then
-                While last > first AndAlso IsBlank(text(last - 1), lineBreaks)
+                While last > first AndAlso IsBlank(text(last - 1), inTableCell)
                     last -= 1
                 End While
             ElseIf trimEndBreaks AndAlso [end] = text.Length Then
                 Dim blank As Integer = last
-                While blank > first AndAlso IsBlank(text(blank - 1), lineBreaks)
+                While blank > first AndAlso IsBlank(text(blank - 1), inTableCell)
                     blank -= 1
                 End While
                 If text.IndexOf(ChrW(10), blank, last - blank) >= 0 Then last = blank
@@ -136,7 +136,7 @@ Namespace Editing
             Dim widths As New List(Of Integer)()
             For i As Integer = first To last - 1
                 Dim c As Char = text(i)
-                If lineBreaks AndAlso c = vbLf Then
+                If inTableCell AndAlso c = vbLf Then
                     source.Append(LineBreakTag)
                     visible.Append(c)
                     widths.Add(LineBreakTag.Length)
