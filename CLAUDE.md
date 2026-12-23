@@ -85,7 +85,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - NuGet パッケージは net48 か netstandard2.0 に対応しているものを選ぶ。
 - .NET Framework の exe は、既定で「32bit 優先」になる。64bit で動かすため、vbproj の各構成に `<Prefer32Bit>false</Prefer32Bit>` を書いている。消さないこと（`release.ps1` が exe を確認し、32bit ならリリースを中止する）。
 - `Newtonsoft.Json` は 13.x の最も古い 13.0.1 を参照し、上げない。13.x はどれもアセンブリのバージョンが 13.0.0.0 で、.NET Framework は GAC から先に探すので、GAC に古い 13.x がある PC では同梱の DLL の代わりにそちらが読まれ、新しい版にしかないメソッドで落ちる（0.9.0 で、会社の PC のプレビューとビューワが動かなかった。07 §1 の 302）。単体テスト（`EnvironmentTests`）が版を見張る。ほかの NuGet パッケージも、版を上げてもアセンブリのバージョンが変わらないものは同じ注意が要る。
-- モニターごとの DPI（PerMonitorV2）は `App.config` の `DpiAwareness` で（ただし、DPI が変わったときの WinForms の処理は、今は働いていない。拡大率の違うモニターでは、主のモニターの拡大率のまま出る。原因と直し方の案は 07 §4 の 23）、Windows 10 との互換性（`supportedOS`）と長いパス（`longPathAware`）は `app.manifest` で有効にする（04 §1。M1-01・M1-01a）。
+- DPI の対応は「システム」（`App.config` の `DpiAwareness` を `System`。2026-12-23 にユーザーが決めた。07 §1 の 490）。起動したときの主のモニターの拡大率で描き、拡大率の違うモニターでは OS が窓を拡大・縮小して出す。**モニターごとの DPI の手当て（`DpiChanged` での描き直しなど）は、アプリの側に足さない**（PerMonitorV2 には戻さない。WinForms の DPI の変化の処理は、VB のアプリケーションフレームワークの下では働かない。04 §1）。Windows 10 との互換性（`supportedOS`）と長いパス（`longPathAware`）は `app.manifest` で有効にする（04 §1。M1-01・M1-01a）。
 - 単一インスタンスは VB のアプリケーションフレームワーク（`My.Application` の `IsSingleInstance`・`StartupNextInstance`）で実現する。
 
 ## プロジェクト構成
@@ -103,7 +103,8 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 | `build.ps1` | ビルドと単体テスト |
 | `release.ps1` | GitHub リリースの作成 |
 | `tools/icon/` | アプリのアイコン（`MarkdownExplorer/AppIcon.ico`）と文書のアイコン（`MarkdownExplorer/Assets/MarkdownDocument.ico`）を描くスクリプト（`make-icon.ps1`。M4。ソリューションの外） |
-| `tools/appcheck/` | アプリでの確認の道具（`AppCheck.psm1`）、見本（`Sample-Check.ps1`）、エクスプローラの主な動きの確かめ（`Check-Explorer.ps1`。ExplorerForm を変えたら `-Only '@core'`、要望の終わりに全部）。使い方は `docs/08-app-checks.md`。ソリューションの外 |
+| `tools/set-version.ps1` | 版を上げるスクリプト（`-Version X.Y.Z`。`AssemblyInfo.vb` と、Core・更新用の exe の vbproj の 7 行をまとめて書き換える。版を渡さなければ、今の値を並べるだけ。M4-362） |
+| `tools/appcheck/` | アプリでの確認の道具（`AppCheck.psm1` が入口。中身は `lib\` の `.ps1` と `lib\cs\` の C#）、見本（`Sample-Check.ps1`）、エクスプローラの主な動きの確かめ（`Check-Explorer.ps1`。ExplorerForm を変えたら `-Only '@core'`、要望の終わりに全部）。使い方は `docs/08-app-checks.md`。ソリューションの外 |
 
 構成の決まり（04 §3）:
 
@@ -139,13 +140,13 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - 実行時にコントロールを `New` して配置しない（データによって数が変わるものは除く）。
 - `.Designer.vb` を手で編集するときは、デザイナが生成する書き方に合わせる（`Me.` 修飾、`SuspendLayout`/`ResumeLayout`、`Friend WithEvents` のフィールドはクラスの末尾）。ループ・条件分岐・独自メソッドの呼び出しは入れない。
 - `.Designer.vb` の `Dispose` から `.vb` 側のフィールドを参照しない（デザイナが壊れる）。解放は `FormClosed` などで行う。
-- 画面に出すフォームの `AutoScaleMode` は `Dpi`（`AutoScaleDimensions` は 96）にする。`Font` だと PerMonitorV2 で起動したときに配置が広がらない。`ListView` の列の幅と `SplitContainer` の分割の位置は WinForms が DPI に合わせないので、コードで合わせる（04 §1。M1-01b）。
+- 画面に出すフォームの `AutoScaleMode` は `Dpi`（`AutoScaleDimensions` は 96）にする。`Font` だと、拡大率 150% で起動したときに配置が広がらない。`ListView` の列の幅と `SplitContainer` の分割の位置は WinForms が DPI に合わせないので、起動のときにコードで合わせる（04 §1。M1-01b）。
 - フォームやユーザーコントロールを追加するときは `.vb`・`.Designer.vb`・`.resx` をそろえ、vbproj の `SubType` と `DependentUpon` を設定する。
 - `My Project/` の `*.Designer.vb` は自動生成なので、手で編集しない。例外として、アプリケーションフレームワークの設定（単一インスタンス、シャットダウン モードなど）は、`Application.myapp` と `Application.Designer.vb` を、Visual Studio のプロジェクトデザイナが生成するのと同じ内容にそろえて編集してよい（05 §3 の Q14）。`Application.myapp` で表せない内容は書かない（プロジェクトのプロパティを開くと生成し直され、消えるため）。
 
 ## バージョンとリリース
 
-- セマンティックバージョニング。バージョンの正は `MarkdownExplorer/My Project/AssemblyInfo.vb`。`AssemblyVersion` と `AssemblyFileVersion` を同じ `X.Y.Z.0` にそろえる（`release.ps1` が確認する）。Core などのプロジェクトを足したら、そちらも同時に上げる（Core と更新用の exe〔`MarkdownExplorer.Updater`〕の vbproj の `Version`・`AssemblyVersion`・`FileVersion`。`release.ps1` は更新用の exe の版も確かめる）。
+- セマンティックバージョニング。バージョンの正は `MarkdownExplorer/My Project/AssemblyInfo.vb`。`AssemblyVersion` と `AssemblyFileVersion` を同じ `X.Y.Z.0` にそろえる（`release.ps1` が確認する）。Core などのプロジェクトを足したら、そちらも同時に上げる（Core と更新用の exe〔`MarkdownExplorer.Updater`〕の vbproj の `Version`・`AssemblyVersion`・`FileVersion`。`release.ps1` は更新用の exe の版も確かめる）。上げるときは `.\tools\set-version.ps1 -Version X.Y.Z` で 7 行をまとめて書き換える（そろっていないと、単体テスト `VersionConsistencyTests` が落ちる）。
 - 今の版は `0.9.22.0`（23 回目のリリースの版。2026-12-21 にユーザーが決めた。版の経緯は 07 §4 の 7）。版はエクスプローラ・ビューワのウィンドウの題にも出る（先頭 3 つ。Core の `AppTitle`。03 §4）。次の版の番号はユーザーに確認する。
 - リリースはユーザーに頼まれたときに作る。`release.ps1` が、Release のビルド（NuGet はロックファイルのとおりに復元）と単体テスト（スキップがあれば中止）→ exe の確認（バージョン、64bit）→ zip 化（隣に `.sha256` とリリースノートの `.md` も作る。zip の中身・リリースノートの版・追跡外のファイルも確かめる）→ タグ `vX.Y.Z` → main とタグをまとめて push → `gh release create`（3 つを添える）→ 添付の照合を行う。手順を手で再現しない。途中で失敗したら、表示された案内に従う（タグだけができていれば、もう一度実行すると続きから進む）。
 

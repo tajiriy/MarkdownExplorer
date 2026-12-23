@@ -86,12 +86,14 @@ namespace MdxAppCheck
         [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
         [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
 
-        // アプリは PerMonitorV2。確かめる側が DPI に対応していないと、座標が拡大率の分だけずれ、画像も右下が切れる
-        public static bool UsePerMonitorDpi()
+        // 確かめる側の DPI の対応の段階を、アプリ（App.config の DpiAwareness）と同じにする。段階が違うと、OS が座標と画像を
+        // 段階ごとに読み替えるので、拡大率の違うモニターで座標が拡大率の分だけずれ、画像も右下が切れる（08 §6）。
+        // level は "System"（システム。-2）か "PerMonitorV2"（-4）。プロセスに設定できなければ（もう決まっている）、スレッドに設定する
+        public static bool UseDpiAwareness(string level)
         {
-            IntPtr perMonitorV2 = new IntPtr(-4);
-            if (SetProcessDpiAwarenessContext(perMonitorV2)) return true;
-            return SetThreadDpiAwarenessContext(perMonitorV2) != IntPtr.Zero;
+            IntPtr context = new IntPtr(string.Equals(level, "PerMonitorV2", StringComparison.OrdinalIgnoreCase) ? -4 : -2);
+            if (SetProcessDpiAwarenessContext(context)) return true;
+            return SetThreadDpiAwarenessContext(context) != IntPtr.Zero;
         }
 
         public static string ClassOf(IntPtr hwnd)

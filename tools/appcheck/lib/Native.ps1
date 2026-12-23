@@ -24,7 +24,18 @@ if (-not ('MdxAppCheck.RealInput' -as [type])) {
     Add-Type -Language CSharp -TypeDefinition (Read-CSharpSource 'RealInput.cs')
 }
 
-[void][MdxAppCheck.Win32]::UsePerMonitorDpi()
+# 確かめる側の DPI の対応の段階を、アプリと同じにする（アプリの App.config の DpiAwareness を読む。正はアプリの側。今は System。04 §1）。
+# 段階が違うと、拡大率の違うモニターで、座標と画像が拡大率の分だけ食い違う（08 §6）。読めなければ System
+$script:AppDpiAwareness = 'System'
+$appConfig = Join-Path $script:RepoRoot 'MarkdownExplorer\App.config'
+if (Test-Path -LiteralPath $appConfig) {
+    $dpiMatch = [regex]::Match([IO.File]::ReadAllText($appConfig), '<add\s+key="DpiAwareness"\s+value="([^"]+)"')
+    if ($dpiMatch.Success) { $script:AppDpiAwareness = $dpiMatch.Groups[1].Value }
+}
+if ('MdxAppCheck.Win32' -as [type] -and -not [MdxAppCheck.Win32].GetMethod('UseDpiAwareness')) {
+    throw 'AppCheck: 古い型（MdxAppCheck.Win32）を読み込んだままのセッションです。新しい PowerShell のプロセスで読み込み直してください。'
+}
+[void][MdxAppCheck.Win32]::UseDpiAwareness($script:AppDpiAwareness)
 
 function Initialize-Msaa {
     if ('MdxAppCheck.Acc' -as [type]) { return }

@@ -27,7 +27,20 @@ Public Class RepositoryGuardTests
         Assert.IsTrue(Regex.Matches(main, "<Prefer32Bit>false</Prefer32Bit>").Count >= 2, "本体は Debug・Release の両方に Prefer32Bit の false がいる")
     End Sub
 
-    ''' <summary>画面に出すフォームの <c>AutoScaleMode</c> は Dpi（Font だと PerMonitorV2 で配置が広がらない。CLAUDE.md）。常に非表示の HostForm だけは別。</summary>
+    ''' <summary>
+    ''' DPI の対応は「システム」（App.config の <c>DpiAwareness</c>。04 §1。2026-12-23 にユーザーが決めた。07 §1 の 490）。PerMonitorV2 に戻すと、OS が
+    ''' 拡大・縮小しなくなり、拡大率の違うモニターで、中身が主のモニターの拡大率の大きさのまま出る（WinForms の DPI の変化の処理は、VB の
+    ''' アプリケーションフレームワークの下では働かない）。確かめの道具（tools\appcheck）も、この値を読んで同じ段階で動く。
+    ''' </summary>
+    <TestMethod>
+    Public Sub DpiAwarenessIsSystem()
+        Dim config As String = File.ReadAllText(Path.Combine(RepositoryLocator.Root(), "MarkdownExplorer", "App.config"))
+        Dim setting As Match = Regex.Match(config, "<add\s+key=""DpiAwareness""\s+value=""([^""]+)""")
+        Assert.IsTrue(setting.Success, "App.config に DpiAwareness がない")
+        Assert.AreEqual("System", setting.Groups(1).Value)
+    End Sub
+
+    ''' <summary>画面に出すフォームの <c>AutoScaleMode</c> は Dpi（Font だと、拡大率 150% で起動したときに配置が広がらない。CLAUDE.md）。常に非表示の HostForm だけは別。</summary>
     <TestMethod>
     Public Sub FormsScaleByDpi()
         Dim root As String = RepositoryLocator.Root()

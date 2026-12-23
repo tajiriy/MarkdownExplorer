@@ -377,13 +377,18 @@ function Get-SortArrows($List) {
                     $xs = @()
                     for ($x = [math]::Max(0, $center - 20); $x -le [math]::Min($bitmap.Width - 1, $center + 20); $x++) {
                         $c = $bitmap.GetPixel($x, $y)
-                        if (($c.R + $c.G + $c.B) / 3 -lt 170) { $xs += $x }
+                        # 山形は細い線で、端はなめらかにぼかして描かれる（150% の大きさでは、いちばん濃い所でも明るさ 140〜180）。地（255）より 40 以上暗い点を拾う
+                        if (($c.R + $c.G + $c.B) / 3 -lt 215) { $xs += $x }
                     }
                     if ($xs.Count -gt 0) { $rows += [pscustomobject]@{ Y = $y; Span = ($xs[-1] - $xs[0]) } }
                 }
                 $arrow = $null
                 if ($rows.Count -ge 2) {
-                    if ($rows[0].Span -lt $rows[-1].Span) { $arrow = 'up' } elseif ($rows[0].Span -gt $rows[-1].Span) { $arrow = 'down' }
+                    # 上の半分の行と下の半分の行の、幅の平均を比べる（端の 1 行だけで決めない。ぼかしで片側が欠けた行があっても決まるように）
+                    $half = [int][math]::Floor($rows.Count / 2)
+                    $upper = ($rows[0..($half - 1)] | Measure-Object -Property Span -Average).Average
+                    $lower = ($rows[($rows.Count - $half)..($rows.Count - 1)] | Measure-Object -Property Span -Average).Average
+                    if ($upper -lt $lower) { $arrow = 'up' } elseif ($upper -gt $lower) { $arrow = 'down' }
                 }
                 $result[$column.Name] = $arrow
             }
