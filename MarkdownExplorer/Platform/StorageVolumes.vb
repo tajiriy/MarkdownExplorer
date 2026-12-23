@@ -35,7 +35,7 @@ Namespace Platform
         Private Const FILE_SHARE_READ As Integer = 1
         Private Const FILE_SHARE_WRITE As Integer = 2
         Private Const OPEN_EXISTING As Integer = 3
-        Private Const DRIVE_REMOTE As Integer = 4
+        Private Const DRIVE_REMOTE As UInteger = 4UI
 
         <DllImport("kernel32.dll", CharSet:=CharSet.Unicode, SetLastError:=True, EntryPoint:="CreateFileW")>
         Private Shared Function CreateFile(lpFileName As String, dwDesiredAccess As Integer, dwShareMode As Integer, lpSecurityAttributes As IntPtr,
@@ -45,10 +45,6 @@ Namespace Platform
         <DllImport("kernel32.dll", SetLastError:=True)>
         Private Shared Function DeviceIoControl(hDevice As SafeFileHandle, dwIoControlCode As Integer, lpInBuffer As Byte(), nInBufferSize As Integer,
                                                 lpOutBuffer As Byte(), nOutBufferSize As Integer, ByRef lpBytesReturned As Integer, lpOverlapped As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
-        End Function
-
-        <DllImport("kernel32.dll", CharSet:=CharSet.Unicode, EntryPoint:="GetDriveTypeW")>
-        Private Shared Function GetDriveType(lpRootPathName As String) As Integer
         End Function
 
         Private ReadOnly _log As ILog
@@ -76,7 +72,7 @@ Namespace Platform
 
         ''' <summary>ドライブ（C:）が、どの物理ディスクにあるか（disk:番号）。ネットワークのドライブは remote:C:。分からなければドライブのまま。</summary>
         Private Function QueryVolumeKey(drive As String) As String
-            If GetDriveType(drive & "\") = DRIVE_REMOTE Then Return "remote:" & drive
+            If NativeMethods.GetDriveType(drive & "\") = DRIVE_REMOTE Then Return "remote:" & drive
             Try
                 Using handle As SafeFileHandle = Open("\\.\" & drive)
                     ' VOLUME_DISK_EXTENTS: NumberOfDiskExtents（4）+ 詰め物（4）+ DISK_EXTENT（DiskNumber 4 + 詰め物 4 + StartingOffset 8 + ExtentLength 8）…

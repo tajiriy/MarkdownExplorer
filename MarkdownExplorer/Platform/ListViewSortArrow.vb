@@ -35,17 +35,13 @@ Namespace Platform
         Private Const HDF_SORTUP As Integer = &H400
 
         <DllImport("user32.dll", EntryPoint:="SendMessageW", ExactSpelling:=True)>
-        Private Shared Function SendMessage(hWnd As IntPtr, msg As Integer, wParam As IntPtr, lParam As IntPtr) As IntPtr
-        End Function
-
-        <DllImport("user32.dll", EntryPoint:="SendMessageW", ExactSpelling:=True)>
         Private Shared Function SendMessage(hWnd As IntPtr, msg As Integer, wParam As IntPtr, ByRef lParam As HDITEM) As IntPtr
         End Function
 
         ''' <summary>column の見出しにだけ矢印を出し、ほかの見出しの矢印を消す。descending なら下向き。</summary>
         Friend Shared Sub Apply(list As ListView, column As ColumnHeader, descending As Boolean)
             If Not list.IsHandleCreated Then Return
-            Dim header As IntPtr = SendMessage(list.Handle, LVM_GETHEADER, IntPtr.Zero, IntPtr.Zero)
+            Dim header As IntPtr = NativeMethods.SendMessage(list.Handle, LVM_GETHEADER, IntPtr.Zero, IntPtr.Zero)
             If header = IntPtr.Zero Then Return
             For Each current As ColumnHeader In list.Columns
                 Dim item As New HDITEM With {.mask = HDI_FORMAT}

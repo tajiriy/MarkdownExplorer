@@ -18,7 +18,7 @@ Namespace Platform
         Private _attached As Boolean
 
         Friend Sub New()
-            _menu = CreatePopupMenu()
+            _menu = NativeMethods.CreatePopupMenu()
             If _menu = IntPtr.Zero Then Throw New ComponentModel.Win32Exception()
         End Sub
 
@@ -54,16 +54,16 @@ Namespace Platform
 
         ''' <summary>メニューを出し、選ばれた番号を返す（取り消しなら 0）。出す前に持ち主のウィンドウを前面に出す（TrackPopupMenu の決まり）。</summary>
         Friend Function Track(owner As IntPtr, screenX As Integer, screenY As Integer) As Integer
-            SetForegroundWindow(owner)
+            NativeMethods.SetForegroundWindow(owner)
             ' 閉じた後に WM_NULL を送る（SetForegroundWindow の後の TrackPopupMenu の決まり。送らないと、まれに次のメニューがすぐ閉じる）
-            Dim command As Integer = TrackPopupMenuEx(_menu, TPM_RETURNCMD Or TPM_RIGHTBUTTON, screenX, screenY, owner, IntPtr.Zero)
-            PostMessage(owner, WM_NULL, IntPtr.Zero, IntPtr.Zero)
+            Dim command As Integer = NativeMethods.TrackPopupMenuEx(_menu, TPM_RETURNCMD Or TPM_RIGHTBUTTON, screenX, screenY, owner, IntPtr.Zero)
+            NativeMethods.PostMessage(owner, WM_NULL, IntPtr.Zero, IntPtr.Zero)
             Return command
         End Function
 
         Public Sub Dispose() Implements IDisposable.Dispose
             ' 親に付けたサブメニューは、親の DestroyMenu で一緒に壊れる（二度壊さない）
-            If _menu <> IntPtr.Zero AndAlso Not _attached Then DestroyMenu(_menu)
+            If _menu <> IntPtr.Zero AndAlso Not _attached Then NativeMethods.DestroyMenu(_menu)
             _menu = IntPtr.Zero
             For Each child As PopupMenu In _submenus
                 child._menu = IntPtr.Zero
@@ -78,35 +78,15 @@ Namespace Platform
         Private Const TPM_RETURNCMD As UInteger = &H100UI
         Private Const TPM_RIGHTBUTTON As UInteger = &H2UI
 
-        <DllImport("user32.dll", SetLastError:=True)>
-        Private Shared Function CreatePopupMenu() As IntPtr
-        End Function
-
-        <DllImport("user32.dll", SetLastError:=True)>
-        Private Shared Function DestroyMenu(hMenu As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
-        End Function
-
         <DllImport("user32.dll", CharSet:=CharSet.Unicode, EntryPoint:="AppendMenuW", ExactSpelling:=True, SetLastError:=True)>
         Private Shared Function AppendMenu(hMenu As IntPtr, flags As UInteger, newItem As IntPtr, text As String) As <MarshalAs(UnmanagedType.Bool)> Boolean
-        End Function
-
-        <DllImport("user32.dll", SetLastError:=True)>
-        Private Shared Function TrackPopupMenuEx(hMenu As IntPtr, uFlags As UInteger, x As Integer, y As Integer, hwnd As IntPtr, lptpm As IntPtr) As Integer
         End Function
 
         <DllImport("user32.dll")>
         Private Shared Function SetMenuDefaultItem(hMenu As IntPtr, item As UInteger, byPosition As UInteger) As <MarshalAs(UnmanagedType.Bool)> Boolean
         End Function
 
-        <DllImport("user32.dll")>
-        Private Shared Function SetForegroundWindow(hWnd As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
-        End Function
-
         Private Const WM_NULL As Integer = &H0
-
-        <DllImport("user32.dll")>
-        Private Shared Function PostMessage(hWnd As IntPtr, msg As Integer, wParam As IntPtr, lParam As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
-        End Function
 
     End Class
 

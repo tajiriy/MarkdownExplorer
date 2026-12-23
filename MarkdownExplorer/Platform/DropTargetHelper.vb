@@ -130,11 +130,11 @@ Namespace Platform
         ''' <summary>DROPDESCRIPTION を HGLOBAL で入れる（受けたら、元のアプリが HGLOBAL を放す）。入れられたか。</summary>
         Private Function SetDescription(com As ComTypes.IDataObject, type As Integer, message As String, insert As String) As Boolean
             Dim size As Integer = 4 + DescriptionLength * 2 * 2
-            Dim handle As IntPtr = GlobalAlloc(GMEM_MOVEABLE Or &H40UI, New UIntPtr(CUInt(size)))
+            Dim handle As IntPtr = NativeMethods.GlobalAlloc(GMEM_MOVEABLE Or &H40UI, New UIntPtr(CUInt(size)))
             If handle = IntPtr.Zero Then Return False
-            Dim pointer As IntPtr = GlobalLock(handle)
+            Dim pointer As IntPtr = NativeMethods.GlobalLock(handle)
             If pointer = IntPtr.Zero Then
-                GlobalFree(handle)
+                NativeMethods.GlobalFree(handle)
                 Return False
             End If
             Try
@@ -142,7 +142,7 @@ Namespace Platform
                 WriteText(pointer + 4, message)
                 WriteText(pointer + 4 + DescriptionLength * 2, insert)
             Finally
-                GlobalUnlock(handle)
+                NativeMethods.GlobalUnlock(handle)
             End Try
             Dim format As New ComTypes.FORMATETC With {.cfFormat = ClipboardFormat(DropDescriptionFormat), .dwAspect = ComTypes.DVASPECT.DVASPECT_CONTENT,
                                                        .lindex = -1, .ptd = IntPtr.Zero, .tymed = ComTypes.TYMED.TYMED_HGLOBAL}
@@ -153,7 +153,7 @@ Namespace Platform
             Catch ex As Exception
                 ' 元のアプリの SetData は、COMException・NotImplementedException のほか、いろいろな型の例外で失敗しうる（どれでも、この結果の通知はなくてよい。
                 ' 受け取れなかった HGLOBAL は呼び出し側のものなので放す。B-PF-04。M4-322）
-                GlobalFree(handle)
+                NativeMethods.GlobalFree(handle)
                 _log.Write(LogLevel.Debug, "元のアプリがドラッグの添え書きを受けなかった", ex)
                 Return False
             End Try
@@ -226,22 +226,6 @@ Namespace Platform
             <PreserveSig>
             Function Show(<MarshalAs(UnmanagedType.Bool)> visible As Boolean) As Integer
         End Interface
-
-        <DllImport("kernel32.dll")>
-        Private Shared Function GlobalAlloc(flags As UInteger, size As UIntPtr) As IntPtr
-        End Function
-
-        <DllImport("kernel32.dll")>
-        Private Shared Function GlobalLock(handle As IntPtr) As IntPtr
-        End Function
-
-        <DllImport("kernel32.dll")>
-        Private Shared Function GlobalUnlock(handle As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
-        End Function
-
-        <DllImport("kernel32.dll")>
-        Private Shared Function GlobalFree(handle As IntPtr) As IntPtr
-        End Function
 
     End Class
 

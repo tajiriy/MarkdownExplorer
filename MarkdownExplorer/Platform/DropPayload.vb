@@ -337,7 +337,7 @@ Namespace Platform
                 Select Case medium.tymed
                     Case ComTypes.TYMED.TYMED_HGLOBAL
                         ' HGLOBAL は、ロックしたまま少しずつ書く（全体をもう 1 つのバイト列に写さない。S-24）。メモリの区切りの分だけ大きいことがあるので、大きさが分かれば、そこまで
-                        Dim size As Long = GlobalSize(medium.unionmember).ToInt64()
+                        Dim size As Long = NativeMethods.GlobalSize(medium.unionmember).ToInt64()
                         If size = 0 AndAlso Not (entry.Size.HasValue AndAlso entry.Size.Value = 0) Then Throw New IOException("中身が空で渡された: " & entry.Name)
                         Dim count As Long = If(entry.Size.HasValue AndAlso entry.Size.Value < size, entry.Size.Value, size)
                         If count > budget Then Throw New IOException("中身が大きすぎる: " & entry.Name)
@@ -522,15 +522,15 @@ Namespace Platform
             If log Is Nothing Then Throw New ArgumentNullException(NameOf(log))
             Dim com As ComTypes.IDataObject = TryCast(data, ComTypes.IDataObject)
             If com Is Nothing Then Return
-            Dim handle As IntPtr = GlobalAlloc(GMEM_MOVEABLE, New UIntPtr(4UI))
+            Dim handle As IntPtr = NativeMethods.GlobalAlloc(GMEM_MOVEABLE, New UIntPtr(4UI))
             If handle = IntPtr.Zero Then Return
-            Dim pointer As IntPtr = GlobalLock(handle)
+            Dim pointer As IntPtr = NativeMethods.GlobalLock(handle)
             If pointer = IntPtr.Zero Then
-                GlobalFree(handle)
+                NativeMethods.GlobalFree(handle)
                 Return
             End If
             Marshal.WriteInt32(pointer, CInt(effect))
-            GlobalUnlock(handle)
+            NativeMethods.GlobalUnlock(handle)
             Dim format As New ComTypes.FORMATETC With {.cfFormat = ClipboardFormat(PerformedDropEffectFormat), .dwAspect = ComTypes.DVASPECT.DVASPECT_CONTENT,
                                                        .lindex = -1, .ptd = IntPtr.Zero, .tymed = ComTypes.TYMED.TYMED_HGLOBAL}
             Dim medium As New ComTypes.STGMEDIUM With {.tymed = ComTypes.TYMED.TYMED_HGLOBAL, .unionmember = handle, .pUnkForRelease = Nothing}
@@ -540,7 +540,7 @@ Namespace Platform
             Catch ex As Exception
                 ' 元のアプリの SetData は、COMException・NotImplementedException のほか、いろいろな型の例外で失敗しうる（どれでも、この結果の通知はなくてよい。
                 ' 受け取れなかった HGLOBAL は呼び出し側のものなので放す。B-PF-04。M4-322）
-                GlobalFree(handle)
+                NativeMethods.GlobalFree(handle)
                 log.Write(LogLevel.Debug, "元のアプリが落とした結果を受けなかった", ex)
             End Try
         End Sub
@@ -561,7 +561,7 @@ Namespace Platform
         ''' <summary>HGLOBAL の先頭から count バイトを、ロックしたまま少しずつ output へ書く（読めなければ <see cref="IOException"/>）。</summary>
         Private Shared Sub WriteHGlobal(handle As IntPtr, count As Long, output As Stream)
             If count <= 0 Then Return
-            Dim pointer As IntPtr = GlobalLock(handle)
+            Dim pointer As IntPtr = NativeMethods.GlobalLock(handle)
             If pointer = IntPtr.Zero Then Throw New IOException("渡された中身を読めない（GlobalLock）")
             Try
                 Dim buffer(81919) As Byte
@@ -573,7 +573,7 @@ Namespace Platform
                     offset += chunk
                 End While
             Finally
-                GlobalUnlock(handle)
+                NativeMethods.GlobalUnlock(handle)
             End Try
         End Sub
 
@@ -590,16 +590,16 @@ Namespace Platform
 
         ''' <summary>HGLOBAL の中身（大きさ 0 なら空）。大きすぎる・読めなければ <see cref="IOException"/>。</summary>
         Private Shared Function FromHGlobal(handle As IntPtr) As Byte()
-            Dim size As Long = GlobalSize(handle).ToInt64()
+            Dim size As Long = NativeMethods.GlobalSize(handle).ToInt64()
             If size <= 0 Then Return Array.Empty(Of Byte)()
             If size > Integer.MaxValue Then Throw New IOException("渡された中身が大きすぎる（" & size.ToString(Globalization.CultureInfo.InvariantCulture) & " バイト）")
             Dim bytes(CInt(size) - 1) As Byte
-            Dim pointer As IntPtr = GlobalLock(handle)
+            Dim pointer As IntPtr = NativeMethods.GlobalLock(handle)
             If pointer = IntPtr.Zero Then Throw New IOException("渡された中身を読めない（GlobalLock）")
             Try
                 Marshal.Copy(pointer, bytes, 0, bytes.Length)
             Finally
-                GlobalUnlock(handle)
+                NativeMethods.GlobalUnlock(handle)
             End Try
             Return bytes
         End Function
@@ -611,26 +611,6 @@ Namespace Platform
         <DllImport("ole32.dll", CharSet:=CharSet.Unicode)>
         Private Shared Function StgCreateStorageEx(name As String, mode As Integer, format As Integer, attributes As Integer, options As IntPtr, security As IntPtr,
                                                    ByRef iid As Guid, <MarshalAs(UnmanagedType.Interface)> ByRef storage As IStorage) As Integer
-        End Function
-
-        <DllImport("kernel32.dll")>
-        Private Shared Function GlobalLock(handle As IntPtr) As IntPtr
-        End Function
-
-        <DllImport("kernel32.dll")>
-        Private Shared Function GlobalUnlock(handle As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
-        End Function
-
-        <DllImport("kernel32.dll")>
-        Private Shared Function GlobalSize(handle As IntPtr) As IntPtr
-        End Function
-
-        <DllImport("kernel32.dll")>
-        Private Shared Function GlobalAlloc(flags As UInteger, size As UIntPtr) As IntPtr
-        End Function
-
-        <DllImport("kernel32.dll")>
-        Private Shared Function GlobalFree(handle As IntPtr) As IntPtr
         End Function
 
         ''' <summary>複合ファイルの入れ物（<c>IStorage</c>）。使うのは CopyTo と Commit だけ（並びは vtable の順のまま）。</summary>

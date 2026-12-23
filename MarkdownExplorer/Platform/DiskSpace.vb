@@ -12,10 +12,6 @@ Namespace Platform
         Private Sub New()
         End Sub
 
-        <DllImport("kernel32.dll", CharSet:=CharSet.Unicode, EntryPoint:="GetDriveTypeW")>
-        Private Shared Function GetDriveType(lpRootPathName As String) As UInteger
-        End Function
-
         <DllImport("kernel32.dll")>
         Private Shared Function GetThreadErrorMode() As UInteger
         End Function
@@ -66,7 +62,7 @@ Namespace Platform
             Dim previous As UInteger
             Dim changed As Boolean = SetThreadErrorMode(GetThreadErrorMode() Or SEM_FAILCRITICALERRORS, previous)
             Try
-                If GetDriveType(directory) = DRIVE_CDROM Then Return Nothing
+                If NativeMethods.GetDriveType(directory) = DRIVE_CDROM Then Return Nothing
                 Dim available As ULong
                 Dim total As ULong
                 Dim free As ULong
