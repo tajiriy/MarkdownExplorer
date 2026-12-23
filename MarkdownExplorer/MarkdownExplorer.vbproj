@@ -371,6 +371,10 @@
       <DependentUpon>ViewerForm.vb</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="UI\Viewer\ViewerForm.Loading.vb">
+      <DependentUpon>ViewerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="UI\Viewer\ViewerForm.Find.vb">
       <DependentUpon>ViewerForm.vb</DependentUpon>
       <SubType>Form</SubType>
