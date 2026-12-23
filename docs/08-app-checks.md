@@ -2,7 +2,7 @@
 
 画面を変えたタスクで、Claude がアプリを起動して動きを確かめるときの、守ること・道具・効くやり方の記録。2026-12-12 に、それまで Claude のメモリ（ユーザーからは見えない場所）にあった知見をここへ移し、道具（`tools/appcheck/AppCheck.psm1`）にまとめた。新しく分かったことは、メモリではなくここに足す。
 
-- 道具: [`tools/appcheck/AppCheck.psm1`](../tools/appcheck/AppCheck.psm1)（関数ごとの説明は、ファイルの中のコメント）
+- 道具: [`tools/appcheck/AppCheck.psm1`](../tools/appcheck/AppCheck.psm1)（関数ごとの説明は、ファイルの中のコメント）。`AppCheck.psm1` は入口で、役割ごとのファイルを決まった順に読み込む（M4-362b）: `lib/Native.ps1`（ネイティブの型の読み込み。C# は `lib/cs/*.cs`）・`Monitors.ps1`（確かめのモニター）・`Workspace.ps1`（確認用のフォルダ）・`Clipboard.ps1`・`Session.ps1`（起動・後始末）・`Windows.ps1`・`Images.ps1`・`Mouse.ps1`・`Keyboard.ps1`・`Controls.ps1`・`Dialogs.ps1`・`Uia.ps1`・`Logs.ps1`。使う側は、これまでどおり `AppCheck.psm1` を `Import-Module -Force` で読む。関数を足すときは役割のファイルに書き、公開するなら `AppCheck.psm1` 末尾の `Export-ModuleMember` に足す
 - 見本: [`tools/appcheck/Sample-Check.ps1`](../tools/appcheck/Sample-Check.ps1)（エクスプローラとビューワを開いて画像を撮る。道具が動くことの確かめにも使う）
 - 確かめのスクリプト: [`tools/appcheck/Check-Explorer.ps1`](../tools/appcheck/Check-Explorer.ps1)（エクスプローラの主な動き〔一覧・移動・並べ替え・検索・タブ・アドレスバー・レイアウト・監視・ペイン〕と 07 §3 の #94〜#97、ドライブ／ネットワークの一覧〔`'@drv'`。M4-275〕を、84 の確かめで走らせる。`-Only` で組〔`'@core'`・`'@p95'` など〕か ID〔`'NAV-*'`〕を選ぶ。ビルドの後に写した exe を `-ExePath` で渡す。全部で 4 分ほど。M4-199）。ExplorerForm を変えたら `-Only '@core'` を走らせ、要望の終わりに全部を走らせる
 - Windows PowerShell 5.1 と PowerShell 7 のどちらでも動く（2026-12-12 に両方で見本を確かめた。2026-12-14 に、利用者のアプリの代わり〔見分けが Release と同じ古い Debug〕を起動したまま、両方で見本を確かめた。M4-198）
