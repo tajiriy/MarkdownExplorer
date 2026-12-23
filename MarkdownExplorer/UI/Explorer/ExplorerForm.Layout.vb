@@ -192,7 +192,12 @@ Partial Public Class ExplorerForm
         _applyingDpiLayout = True
         Try
             StartPosition = FormStartPosition.Manual
-            Bounds = placement.ToRectangle()
+            Dim target As Rectangle = placement.ToRectangle()
+            Dim dpiBefore As Integer = DeviceDpi
+            Bounds = target
+            ' 拡大率の違うモニターの位置なら、DPI の変化の知らせ（WM_DPICHANGED。この中で同期して届く）で WinForms が OS の勧める大きさへ縮めるので、
+            ' 保存した大きさ（そのモニターでの画素）へ戻す（M4-369）。モニターの間を利用者が引きずって移したときは、勧められた大きさに従う
+            If DeviceDpi <> dpiBefore Then Bounds = target
             If placement.Maximized Then WindowState = FormWindowState.Maximized
         Finally
             _applyingDpiLayout = False

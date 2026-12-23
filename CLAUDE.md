@@ -85,7 +85,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - NuGet パッケージは net48 か netstandard2.0 に対応しているものを選ぶ。
 - .NET Framework の exe は、既定で「32bit 優先」になる。64bit で動かすため、vbproj の各構成に `<Prefer32Bit>false</Prefer32Bit>` を書いている。消さないこと（`release.ps1` が exe を確認し、32bit ならリリースを中止する）。
 - `Newtonsoft.Json` は 13.x の最も古い 13.0.1 を参照し、上げない。13.x はどれもアセンブリのバージョンが 13.0.0.0 で、.NET Framework は GAC から先に探すので、GAC に古い 13.x がある PC では同梱の DLL の代わりにそちらが読まれ、新しい版にしかないメソッドで落ちる（0.9.0 で、会社の PC のプレビューとビューワが動かなかった。07 §1 の 302）。単体テスト（`EnvironmentTests`）が版を見張る。ほかの NuGet パッケージも、版を上げてもアセンブリのバージョンが変わらないものは同じ注意が要る。
-- DPI の対応は「システム」（`App.config` の `DpiAwareness` を `System`。2026-12-23 にユーザーが決めた。07 §1 の 490）。起動したときの主のモニターの拡大率で描き、拡大率の違うモニターでは OS が窓を拡大・縮小して出す。**モニターごとの DPI の手当て（`DpiChanged` での描き直しなど）は、アプリの側に足さない**（PerMonitorV2 には戻さない。WinForms の DPI の変化の処理は、VB のアプリケーションフレームワークの下では働かない。04 §1）。Windows 10 との互換性（`supportedOS`）と長いパス（`longPathAware`）は `app.manifest` で有効にする（04 §1。M1-01・M1-01a）。
+- モニターごとの DPI（PerMonitorV2）は `App.config` の `DpiAwareness` で。WinForms の DPI の変化の処理が働くように、`ApplicationEvents.vb` の `MyApplication` の共有コンストラクタで、視覚スタイルを先に有効にしている（**消さないこと**。消すと、拡大率の違うモニターで中身が主のモニターの大きさのまま出る。見張りのテストがある）。「システム」（OS に任せる）には替えない（拡大率の違うモニターで、Office のプレビューが切れる。2026-12-23 に確かめて、ユーザーが決めた。04 §1・07 §1 の 490）。Windows 10 との互換性（`supportedOS`）と長いパス（`longPathAware`）は `app.manifest` で有効にする（04 §1。M1-01・M1-01a）。
 - 単一インスタンスは VB のアプリケーションフレームワーク（`My.Application` の `IsSingleInstance`・`StartupNextInstance`）で実現する。
 
 ## プロジェクト構成
@@ -140,7 +140,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - 実行時にコントロールを `New` して配置しない（データによって数が変わるものは除く）。
 - `.Designer.vb` を手で編集するときは、デザイナが生成する書き方に合わせる（`Me.` 修飾、`SuspendLayout`/`ResumeLayout`、`Friend WithEvents` のフィールドはクラスの末尾）。ループ・条件分岐・独自メソッドの呼び出しは入れない。
 - `.Designer.vb` の `Dispose` から `.vb` 側のフィールドを参照しない（デザイナが壊れる）。解放は `FormClosed` などで行う。
-- 画面に出すフォームの `AutoScaleMode` は `Dpi`（`AutoScaleDimensions` は 96）にする。`Font` だと、拡大率 150% で起動したときに配置が広がらない。`ListView` の列の幅と `SplitContainer` の分割の位置は WinForms が DPI に合わせないので、起動のときにコードで合わせる（04 §1。M1-01b）。
+- 画面に出すフォームの `AutoScaleMode` は `Dpi`（`AutoScaleDimensions` は 96）にする。`Font` だと、拡大率 150% で起動したときに配置が広がらない。`ListView` の列の幅と `SplitContainer` の分割の位置は WinForms が DPI に合わせないので、起動のときと DPI が変わったとき（`DpiChanged`）にコードで合わせる（96 DPI での値で持つ）。アイコンの大きさなど、システムの DPI で決まる値（`SystemInformation.SmallIconSize` など）は直接使わず、窓の DPI で決める。画素の固定値は使わない（`LogicalToDeviceUnits`）（04 §1。M1-01b・M4-369）。
 - フォームやユーザーコントロールを追加するときは `.vb`・`.Designer.vb`・`.resx` をそろえ、vbproj の `SubType` と `DependentUpon` を設定する。
 - `My Project/` の `*.Designer.vb` は自動生成なので、手で編集しない。例外として、アプリケーションフレームワークの設定（単一インスタンス、シャットダウン モードなど）は、`Application.myapp` と `Application.Designer.vb` を、Visual Studio のプロジェクトデザイナが生成するのと同じ内容にそろえて編集してよい（05 §3 の Q14）。`Application.myapp` で表せない内容は書かない（プロジェクトのプロパティを開くと生成し直され、消えるため）。
 

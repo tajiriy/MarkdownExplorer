@@ -28,16 +28,28 @@ Public Class RepositoryGuardTests
     End Sub
 
     ''' <summary>
-    ''' DPI の対応は「システム」（App.config の <c>DpiAwareness</c>。04 §1。2026-12-23 にユーザーが決めた。07 §1 の 490）。PerMonitorV2 に戻すと、OS が
-    ''' 拡大・縮小しなくなり、拡大率の違うモニターで、中身が主のモニターの拡大率の大きさのまま出る（WinForms の DPI の変化の処理は、VB の
-    ''' アプリケーションフレームワークの下では働かない）。確かめの道具（tools\appcheck）も、この値を読んで同じ段階で動く。
+    ''' DPI の対応は PerMonitorV2（App.config の <c>DpiAwareness</c>。04 §1）。モニターごとの拡大率には、アプリの側で合わせる（2026-12-23 にユーザーが決めた。
+    ''' 07 §1 の 490）。「システム」にすると OS が窓を拡大・縮小するが、拡大率の違うモニターで Office のプレビュー（OS のプレビューハンドラ）の中身が
+    ''' 切れる（入れ物の窓が PerMonitorV2 でないと、Office が大きさを読み違える。直す手がなかった）。確かめの道具（tools\appcheck）も、この値を読んで
+    ''' 同じ段階で動く。PerMonitorV2 で WinForms の DPI の変化の処理が働くには、下の <see cref="VisualStylesAreEnabledBeforeFramework"/> の用意が要る。
     ''' </summary>
     <TestMethod>
-    Public Sub DpiAwarenessIsSystem()
+    Public Sub DpiAwarenessIsPerMonitorV2()
         Dim config As String = File.ReadAllText(Path.Combine(RepositoryLocator.Root(), "MarkdownExplorer", "App.config"))
         Dim setting As Match = Regex.Match(config, "<add\s+key=""DpiAwareness""\s+value=""([^""]+)""")
         Assert.IsTrue(setting.Success, "App.config に DpiAwareness がない")
-        Assert.AreEqual("System", setting.Groups(1).Value)
+        Assert.AreEqual("PerMonitorV2", setting.Groups(1).Value)
+    End Sub
+
+    ''' <summary>
+    ''' 視覚スタイルは、VB のアプリケーションフレームワークが最初のコントロールを作る前（<c>MyApplication</c> の共有コンストラクタ）に有効にする。
+    ''' しないと、WinForms が DPI の変化の知らせを処理せず、拡大率の違うモニターの窓の中身が元の拡大率のまま出る（M4-369。07 §1 の 490）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub VisualStylesAreEnabledBeforeFramework()
+        Dim text As String = File.ReadAllText(Path.Combine(RepositoryLocator.Root(), "MarkdownExplorer", "ApplicationEvents.vb"))
+        Assert.IsTrue(Regex.IsMatch(text, "Shared\s+Sub\s+New\(\)\s*\r?\n\s*System\.Windows\.Forms\.Application\.EnableVisualStyles\(\)"),
+                      "ApplicationEvents.vb の MyApplication に、Shared Sub New で Application.EnableVisualStyles() を呼ぶ処理がない")
     End Sub
 
     ''' <summary>画面に出すフォームの <c>AutoScaleMode</c> は Dpi（Font だと、拡大率 150% で起動したときに配置が広がらない。CLAUDE.md）。常に非表示の HostForm だけは別。</summary>

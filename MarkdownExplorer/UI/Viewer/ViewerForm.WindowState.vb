@@ -44,7 +44,11 @@ Partial Class ViewerForm
         _applyingDpiLayout = True
         Try
             StartPosition = FormStartPosition.Manual
-            Bounds = placement.ToRectangle()
+            Dim target As Rectangle = placement.ToRectangle()
+            Dim dpiBefore As Integer = DeviceDpi
+            Bounds = target
+            ' 拡大率の違うモニターの位置なら、DPI の変化の知らせで WinForms が OS の勧める大きさへ縮めるので、保存した大きさへ戻す（M4-369。エクスプローラと同じ）
+            If DeviceDpi <> dpiBefore Then Bounds = target
             If placement.Maximized Then WindowState = FormWindowState.Maximized
         Finally
             _applyingDpiLayout = False

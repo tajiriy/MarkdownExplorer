@@ -2304,6 +2304,9 @@ function Invoke-PaneHeaderGroup {
             $subEntries = @(Get-PopupMenuItems $sub.Handle)
             [void](Save-Shot -Name 'headers-menu')
             Close-PopupMenus $s
+            # メニューを閉じた後、アプリが一覧（ペイン 2）へフォーカスを戻し終えるのを待つ（すぐにペイン 3 の見出しを押すと、戻るフォーカスで
+            # アクティブなペインが 2 に戻り、検索がペイン 2 で走ることがあった。100% の大きさで描くようになって、間が詰まった。2026-12-23）
+            Start-Sleep -Milliseconds 700
             $texts = @($subEntries | ForEach-Object { $_.Text -replace '&&', '&' })
             Assert-Equal 2 $texts.Count "サブメニューの項目（$($texts -join '、')）"
             Assert-True (Test-HeaderPlace $texts[0] 1 $deep) "100 文字を超えるパスを縮めていない: $($texts[0])"

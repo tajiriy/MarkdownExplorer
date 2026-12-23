@@ -393,7 +393,8 @@ Partial Public Class ExplorerForm
         ''' </summary>
         Friend Sub ApplyRowSpacing(spacing As Integer)
             If ListRows Is Nothing Then ListRows = New ListRowSpacer(List.SmallImageList)
-            Dim iconSize As Size = SystemInformation.SmallIconSize
+            ' ウィンドウの DPI の大きさ（システムの DPI のままだと、拡大率の違うモニターで行が高くなる。M4-370）
+            Dim iconSize As Size = ShellIcons.SmallIconSize(List.DeviceDpi)
             Dim key As String = iconSize.ToString() & "/" & List.Font.Height.ToString(Globalization.CultureInfo.InvariantCulture)
             If key = ListIconKey Then Return
             ListIconKey = key

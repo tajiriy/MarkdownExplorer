@@ -54,7 +54,7 @@ Partial Public Class ExplorerForm
     ''' 開閉の印で開閉し、アイコンを付ける（子が見出しより一段右に下がる。03 §4。M4-37）。
     ''' </summary>
     Private Sub InitializeSidebar()
-        SidebarImageList.ImageSize = SystemInformation.SmallIconSize
+        SidebarImageList.ImageSize = ShellIcons.SmallIconSize(DeviceDpi)
         ' ImageList は絵を写して持つので、渡した絵は捨てる
         Using blank As New Bitmap(SidebarImageList.ImageSize.Width, SidebarImageList.ImageSize.Height)
             SidebarImageList.Images.Add(blank)

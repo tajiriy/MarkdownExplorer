@@ -11,6 +11,17 @@ Namespace My
     ''' </summary>
     Partial Friend Class MyApplication
 
+        ''' <summary>
+        ''' 視覚スタイルを、VB のアプリケーションフレームワークが最初のコントロールを作る前に有効にする（M4-369。07 §4 の 23。見張り: RepositoryGuardTests）。
+        ''' WinForms（.NET Framework 4.8）は、最初の Control を作るときに「DPI の変化の知らせ（WM_DPICHANGED）を処理するか」の旗を決め、そのとき視覚スタイルが有効なことを条件にする。
+        ''' フレームワークは、コンストラクタの中で（Application.EnableVisualStyles より前に）内部のコントロールを 1 つ作るので、何もしなければ旗は必ず落ちて、
+        ''' 拡大率の違うモニターへ開いた・移した窓の中身が、元のモニターの拡大率のまま出る。この共有コンストラクタは、MyApplication のコンストラクタより前に走る。
+        ''' Application.myapp の EnableVisualStyles は、フレームワークが後で呼ぶだけで、間に合わない。この呼び出しを消さないこと。
+        ''' </summary>
+        Shared Sub New()
+            System.Windows.Forms.Application.EnableVisualStyles()
+        End Sub
+
         ''' <summary>常に非表示のホスト（メインフォーム。04 §10）。見えるウィンドウを開くときに使う（M1-24）。</summary>
         Friend ReadOnly Property Host As HostForm
             Get

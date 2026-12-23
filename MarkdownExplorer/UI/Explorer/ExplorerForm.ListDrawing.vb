@@ -262,9 +262,9 @@ Partial Public Class ExplorerForm
     ''' <summary>名前の列のアイコンを、行の縦の中央に描く（行の間を空けたため。M4-34a）。名前を描き始める x を返す。</summary>
     Private Function DrawNameIcon(e As DrawListViewSubItemEventArgs, active As Boolean) As Integer
         Dim bounds As Rectangle = e.Bounds
-        Dim iconSize As Size = SystemInformation.SmallIconSize
+        Dim iconSize As Size = ShellIcons.SmallIconSize(DeviceDpi)
         Dim x As Integer = bounds.X + LogicalToDeviceUnits(4)
-        ShellIcons.DrawSmallIcon(e.Graphics, SystemIconIndexOf(e.Item), x, bounds.Y + (bounds.Height - iconSize.Height) \ 2, active)
+        ShellIcons.DrawSmallIcon(e.Graphics, SystemIconIndexOf(e.Item), x, bounds.Y + (bounds.Height - iconSize.Height) \ 2, active, iconSize)
         Return x + iconSize.Width + LogicalToDeviceUnits(4)
     End Function
 

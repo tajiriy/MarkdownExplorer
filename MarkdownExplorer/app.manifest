@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   アプリケーション マニフェスト（04 §1）。
-  - supportedOS: Windows 10 / 11 との互換性を宣言する（App.config の DpiAwareness が効くために必要）。
-  - DPI の設定は、ここ（dpiAware）ではなく App.config の DpiAwareness で行う（.NET Framework 4.7 以降の WinForms の方法。今は「システム」。04 §1）。
+  - supportedOS: Windows 10 / 11 との互換性を宣言する（WinForms のモニターごとの DPI〔PerMonitorV2〕に必要）。
+  - DPI の設定は、ここ（dpiAware）ではなく App.config の DpiAwareness で行う（.NET Framework 4.7 以降の WinForms の方法。PerMonitorV2。04 §1）。
   - longPathAware: 長いパスの補助（下のコメント）。
 -->
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">

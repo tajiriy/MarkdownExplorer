@@ -177,7 +177,7 @@ Partial Public Class ExplorerForm
     Private Function NameTextBounds(index As Integer) As Rectangle
         Dim row As Rectangle = ActivePane.List.GetItemRect(index, ItemBoundsPortion.Entire)
         Dim right As Integer = row.X + ActivePane.List.Columns(0).Width - LogicalToDeviceUnits(2)
-        Dim x As Integer = row.X + LogicalToDeviceUnits(4) + SystemInformation.SmallIconSize.Width + LogicalToDeviceUnits(4)
+        Dim x As Integer = row.X + LogicalToDeviceUnits(4) + Platform.ShellIcons.SmallIconSize(DeviceDpi).Width + LogicalToDeviceUnits(4)
         Dim width As Integer
         If ActivePane.IsShowingResults Then
             Dim resultRow As SearchResultRow = ActivePane.ResultRows(index)
