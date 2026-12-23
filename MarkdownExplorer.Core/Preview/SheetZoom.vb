@@ -12,46 +12,6 @@ Imports MarkdownExplorer.Core.Logging
 
 Namespace Preview
 
-    ''' <summary>Excel のブックの倍率を変えられなかったわけ（02 §6.2・04 §8。M4-248）。</summary>
-    Public Enum SheetZoomProblem
-        ''' <summary>変えた。</summary>
-        None
-        ''' <summary>一部のシートだけ変えられなかった（写しは使う）。</summary>
-        SomeSheets
-        ''' <summary>ファイルか、シートの中身（展開後）の合計が上限を超える。</summary>
-        TooLarge
-        ''' <summary>時間内に写せなかった（画面が決める）。</summary>
-        TimedOut
-        ''' <summary>zip の形でない（パスワードで暗号化したブックなど）。</summary>
-        NotZip
-        ''' <summary>壊れている（目録・<c>[Content_Types].xml</c> を読めない、中身が目録と合わないなど）。</summary>
-        Broken
-        ''' <summary>zip64 の形。</summary>
-        Zip64
-        ''' <summary>シートの中身がパスワード付き・ほかの圧縮方式。</summary>
-        Encrypted
-        ''' <summary>写しを作れなかった（一時フォルダに書けない・読み書きの失敗）。</summary>
-        CopyFailed
-        ''' <summary>どのシートの表示の設定も読み取れなかった。</summary>
-        NoSheetViews
-    End Enum
-
-    ''' <summary>写しを作った結果（<see cref="SheetZoom.MakeCopy"/>）。</summary>
-    Public NotInheritable Class SheetZoomResult
-
-        Friend Sub New(copyPath As String, problem As SheetZoomProblem)
-            Me.CopyPath = copyPath
-            Me.Problem = problem
-        End Sub
-
-        ''' <summary>ハンドラに渡す写しのパス（写さなかったら Nothing。元のファイルを渡す）。</summary>
-        Public ReadOnly Property CopyPath As String
-
-        ''' <summary>変えられなかったわけ（変えたら <see cref="SheetZoomProblem.None"/>）。</summary>
-        Public ReadOnly Property Problem As SheetZoomProblem
-
-    End Class
-
     ''' <summary>
     ''' Excel のプレビューの倍率（02 §6.2・04 §8。M4-248）: 対象のブックと倍率の選び方、シートの倍率を書き換えたブックの写しの作り方、写せなかったわけの
     ''' 覚え方。Excel のハンドラには倍率を変える呼び出しがないので、シートの <c>sheetView</c> の <c>zoomScale</c> を書き換えた写しを渡す。写しを作るのは
