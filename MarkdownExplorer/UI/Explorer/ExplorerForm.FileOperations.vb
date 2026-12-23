@@ -1086,12 +1086,7 @@ Partial Public Class ExplorerForm
                     Return
                 End If
                 Try
-                    Await Task.Run(
-                        Sub()
-                            Dim info As New ProcessStartInfo(launch.FileName, launch.Arguments) With {.UseShellExecute = False, .WorkingDirectory = launch.WorkingDirectory}
-                            Using process As Process = Process.Start(info)
-                            End Using
-                        End Sub)
+                    Await Platform.ExternalProgram.StartAsync(launch.FileName, launch.Arguments, launch.WorkingDirectory)
                     AppServices.Log.Write(LogLevel.Info, "ターミナルで開いた: " & folder & "（" & launch.FileName & "）")
                     Return
                 Catch ex As Exception When Not TypeOf ex Is OperationCanceledException

@@ -129,6 +129,7 @@
     <Compile Include="Platform\DropTargetHelper.vb" />
     <Compile Include="Platform\EditingNativeMethods.vb" />
     <Compile Include="Platform\FileAttributesReader.vb" />
+    <Compile Include="Platform\ExternalProgram.vb" />
     <Compile Include="Platform\FileClipboard.vb" />
     <Compile Include="Platform\FileWatcherFactory.vb" />
     <Compile Include="Platform\KnownFolders.vb" />

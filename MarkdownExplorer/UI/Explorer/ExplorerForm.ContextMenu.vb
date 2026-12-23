@@ -876,14 +876,8 @@ Partial Public Class ExplorerForm
             End If
             Try
                 ' 実行ファイルがネットワークの場所にあっても画面を止めないよう、起動は UI スレッドの外で行う
-                Await Task.Run(
-                    Sub()
-                        ' 作業フォルダは実行ファイルのフォルダ（今のフォルダに置かれたファイルを読み込ませない。M4-327）
-                        Dim workDirectory As String = IO.Path.GetDirectoryName(launch.FileName)
-                        Dim info As New ProcessStartInfo(launch.FileName, launch.Arguments) With {.UseShellExecute = False, .WorkingDirectory = workDirectory}
-                        Using process As Process = Process.Start(info)
-                        End Using
-                    End Sub)
+                ' 作業フォルダは実行ファイルのフォルダ（今のフォルダに置かれたファイルを読み込ませない。M4-327）
+                Await Platform.ExternalProgram.StartAsync(launch.FileName, launch.Arguments, IO.Path.GetDirectoryName(launch.FileName))
             Catch ex As Exception When TypeOf ex Is ComponentModel.Win32Exception OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is InvalidOperationException
                 ' 実行ファイルがない・起動できない（想定内）
                 AppServices.Log.Write(LogLevel.Warning, "VS Code を起動できなかった: " & launch.FileName, ex)

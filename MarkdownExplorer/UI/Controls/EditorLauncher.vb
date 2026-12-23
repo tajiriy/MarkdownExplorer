@@ -42,12 +42,7 @@ Friend NotInheritable Class EditorLauncher
         End If
         Try
             ' 実行ファイルがネットワークの場所にあっても画面を止めないよう、起動は UI スレッドの外で行う
-            Await Task.Run(
-                Sub()
-                    Dim info As New ProcessStartInfo(launch.FileName, launch.Arguments) With {.UseShellExecute = False, .WorkingDirectory = launch.WorkingDirectory}
-                    Using process As Process = Process.Start(info)
-                    End Using
-                End Sub)
+            Await Platform.ExternalProgram.StartAsync(launch.FileName, launch.Arguments, launch.WorkingDirectory)
             AppServices.Log.Write(LogLevel.Info, "外部エディタで開いた: " & path & "（" & line & " 行目）")
             Return Nothing
         Catch ex As Exception When TypeOf ex Is Win32Exception OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is InvalidOperationException
