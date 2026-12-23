@@ -27,7 +27,8 @@ Public Class FolderChangeWatcherTests
         Dim sameScope As Boolean = True
         Using watcher As FileSystemWatcher = FolderChangeWatcher.Create(_folder, True, "long", "missing",
             Sub(sender, scope, e)
-                If scope.WatchPath <> _folder Then sameScope = False
+                ' 範囲は、整えたパスで持つ（一時フォルダのパスの書き方に左右されないように、同じ整え方で比べる）
+                If Not String.Equals(scope.WatchPath, FolderPath.Normalize(_folder), StringComparison.OrdinalIgnoreCase) Then sameScope = False
                 paths.Enqueue(e.FullPath)
                 If TypeOf e Is RenamedEventArgs Then Threading.Interlocked.Increment(renamed)
             End Sub,
