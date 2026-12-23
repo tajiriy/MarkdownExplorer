@@ -192,7 +192,7 @@ Friend NotInheritable Class UpdateFolderClient
             Throw New OperationCanceledException("読み込みを取り消しました。", ex, cancellation)
         Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ObjectDisposedException OrElse
                                    TypeOf ex Is ArgumentException OrElse TypeOf ex Is NotSupportedException
-            Throw New UpdateFolderException("配布フォルダの zip を読めませんでした（" & ex.Message & "）", ex)
+            Throw New UpdateFolderException("配布フォルダの zip を読めませんでした（" & PlainMessage(ex) & "）", ex)
         Finally
             If Not succeeded Then
                 ' 流れは裏で閉じ（応えない NAS で待たない）、閉じ終えてから書きかけを消す
@@ -302,7 +302,7 @@ Friend NotInheritable Class UpdateFolderClient
             Throw New OperationCanceledException("コピーを取り消しました。", ex, cancellation)
         Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ObjectDisposedException OrElse
                                    TypeOf ex Is ArgumentException OrElse TypeOf ex Is NotSupportedException
-            Throw New UpdateFolderException(ex.Message, ex)
+            Throw New UpdateFolderException(PlainMessage(ex), ex)
         Finally
             ' 書きかけ（まだ名前を替えていないもの）を、流れを閉じ終えてから裏で消す（待たない。応えない NAS でダイアログを止めない）
             Dim leftovers As String() = targets.Select(Function(target) target & UpdateFolderPackages.PartialSuffix).ToArray()
@@ -464,10 +464,18 @@ Friend NotInheritable Class UpdateFolderClient
         If done.Exception IsNot Nothing Then Log(Core.Logging.LogLevel.Info, "止めた後に終わった配布フォルダの操作が失敗した: " & done.Exception.GetBaseException().Message)
     End Sub
 
+    ''' <summary>
+    ''' 利用者に見せる文に入れる、例外の文。.NET の例外の文には、ファイル I/O に渡した形のパス（長いパスの印 <c>\\?\</c>・<c>\\?\UNC\</c> 付き）が入ることが
+    ''' あるので、印を除く（M4-376）。
+    ''' </summary>
+    Private Shared Function PlainMessage(ex As Exception) As String
+        Return ex.Message.Replace("\\?\UNC\", "\\").Replace("\\?\", "")
+    End Function
+
     Private Shared Sub TryDelete(path As String)
         Try
             If IO.File.Exists(LongPath.ToExtended(path)) Then IO.File.Delete(LongPath.ToExtended(path))
-        Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
+        Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ArgumentException
             Log(Core.Logging.LogLevel.Warning, "書きかけのファイルを消せなかった: " & path & "（" & ex.Message & "）")
         End Try
     End Sub
