@@ -357,13 +357,12 @@ Public Class ExplorerForm
     ''' </summary>
     Private Async Sub LoadFolder(pane As ExplorerPane, request As FolderLoad)
         ' 読み込みは、始めたペインに出す（読み込んでいる間にアクティブなペインを替えても続ける。04 §3。M4-172）
-        If Not request.Refresh Then
-            BumpNavigation(pane)
-            ' 名前を変えた・作った項目を選ぶのは、そのフォルダの読み直しだけ（ほかへ移ったら捨てる。M3-16・M3-17）
-            pane.SelectAfterReload = Nothing
-            ' 前のフォルダまでツリーを開いている途中なら、やめる（M4-161a）
-            If pane Is ActivePane Then CancelSidebarReveal()
-        End If
+        Dim startPlan As FolderLoadStartPlan = FolderShowPlan.ForLoadStart(request.Refresh, pane.IsShowingResults, pane Is ActivePane)
+        If startPlan.BumpsNavigation Then BumpNavigation(pane)
+        ' 名前を変えた・作った項目を選ぶのは、そのフォルダの読み直しだけ（ほかへ移ったら捨てる。M3-16・M3-17）
+        If startPlan.ClearsSelectAfterReload Then pane.SelectAfterReload = Nothing
+        ' 前のフォルダまでツリーを開いている途中なら、やめる（M4-161a）
+        If startPlan.CancelsSidebarReveal Then CancelSidebarReveal()
         ' 読み直しは、利用者の移動の読み込みを取り消さない（F5・読み込みの続きの読み直しを除く。移動した先は新しく読まれる。B-EX-06）
         If Not RefreshPolicy.MayStart(request.Refresh, request.Force, pane.LoadCancellation IsNot Nothing AndAlso Not pane.LoadIsRefresh) Then Return
         pane.PendingHistoryIndex = request.HistoryIndex
@@ -376,7 +375,7 @@ Public Class ExplorerForm
         ' 検索結果を出しているときに始めた移動（検索結果から開いた、戻る・サイドバーなど）か（終わったら検索結果をやめる。M1-85）
         Dim resultsAtStart As Boolean = pane.IsShowingResults
         Dim resultsGenerationAtStart As Integer = pane.ResultsGeneration
-        If Not request.Refresh AndAlso Not resultsAtStart AndAlso pane Is ActivePane Then ItemCountLabel.PlainText = "読み込み中…"
+        If startPlan.ShowsLoadingCount Then ItemCountLabel.PlainText = "読み込み中…"
         Try
             Dim location As LoadedLocation = Await LoadLocationAsync(pane, request.Path, showHidden, source.Token, request.AllowArchive, allowDownload:=Not request.Automatic)
             Dim contents As FolderContents = location.Contents
@@ -446,21 +445,26 @@ Public Class ExplorerForm
         Dim samePath As Boolean = String.Equals(request.Path, pane.Contents.Path, StringComparison.OrdinalIgnoreCase)
         ' タブの表示を出し終えていたか（出し直している途中〔一覧は空〕に移ったなら、離れる表示はない。M4-184）
         Dim wasShown As Boolean = pane.TabShown
+        ' 移り方の種類と今の状態から、することを決める（履歴・選ぶ項目・検索結果を残すか。Core の FolderShowPlan。M4-352）
+        Dim plan As FolderShowPlan = FolderShowPlan.Decide(New FolderShowInput With {
+            .Refresh = request.Refresh, .TabSwitch = request.TabSwitch, .WasShown = wasShown, .ResultsAtStart = resultsAtStart,
+            .ResultsGenerationChanged = resultsGenerationAtStart <> pane.ResultsGeneration, .IsShowingResults = pane.IsShowingResults,
+            .SamePath = samePath, .HasRestoreView = request.RestoreView IsNot Nothing, .IsDriveList = DriveListLocation.IsPath(request.Path)})
         ' 上のフォルダ（祖先）へ移るなら、来た道のフォルダの名前（パンくず・アドレスバー・サイドバーなどで移ったときに選ぶ。標準エクスプローラと同じ。
         ' 02 §5.1。M4-59）。フォルダの一覧から移ったときだけ使う（タブの切り替えと、切り替えたタブの表示を出す前は、表示していたのが別のタブの
         ' フォルダなので使わない。検索結果・候補から開いたのは、来た道を戻ったのではないので使わない）。ドライブの一覧へ移るなら、前の場所のあるドライブ・
         ' 共有の行（02 §5.7。M4-272）
         Dim cameFrom As String = Nothing
-        If Not (request.Refresh OrElse request.TabSwitch OrElse Not wasShown OrElse resultsAtStart) Then
+        If plan.UseCameFrom Then
             cameFrom = If(DriveListLocation.IsPath(request.Path), DriveListLocation.RowToward(pane.Contents.Path, DriveSpaceRoots()),
                           FolderPath.GetChildToward(request.Path, pane.Contents.Path))
         End If
         ' 検索結果を出している間に終わった読み込みのうち、検索の前に始めたもの（起動時の最初のフォルダなど）と読み直しは、
         ' 一覧を検索結果のまま、表示中のフォルダだけを替える（利用者の入力の後に、裏の読み込みで検索結果を消さない。M1-85）
-        Dim keepResults As Boolean = pane.IsShowingResults AndAlso (request.Refresh OrElse Not resultsAtStart OrElse resultsGenerationAtStart <> pane.ResultsGeneration)
-        Dim view As ListViewState = If(request.Refresh AndAlso samePath AndAlso Not keepResults, pane.CaptureListViewState(), Nothing)
+        Dim keepResults As Boolean = plan.KeepResults
+        Dim view As ListViewState = If(plan.CaptureListViewState, pane.CaptureListViewState(), Nothing)
         ' 検索結果・候補から移るなら、その表示を履歴に残す（「戻る」で出し直す。02 §3.8、M1-89）
-        Dim leavingView As SearchView = If(Not request.Refresh AndAlso Not keepResults AndAlso Not request.TabSwitch, CaptureSearchView(pane), Nothing)
+        Dim leavingView As SearchView = If(plan.CaptureLeavingView, CaptureSearchView(pane), Nothing)
         ' zip の中の場所は、一覧と一緒に替える（ほかの zip・ふだんのフォルダから入ったかで、利用を数えるかと一覧に出さない項目の知らせを決める。M4-106。
         ' 出し直している途中の zip の中らしい場所は、名前で決めただけなので、そこから入ったとはしない。M4-184）
         Dim previousZip As String = If(pane.Archive Is Nothing OrElse Not wasShown, Nothing, pane.Archive.ZipPath)
@@ -470,8 +474,8 @@ Public Class ExplorerForm
         pane.ArchiveCatalog = location.Catalog
         Dim enteredZip As Boolean = pane.Archive IsNot Nothing AndAlso Not String.Equals(previousZip, pane.Archive.ZipPath, StringComparison.OrdinalIgnoreCase)
         ' 移ったら（読み直しでなければ）出し終えたとする（見出しの「（読み込み中）」は、出すときに消す。M4-184）
-        If Not request.Refresh Then pane.TabShown = True
-        ShowContents(pane, contents, updateList:=Not keepResults, keepMessage:=request.Refresh AndAlso samePath)
+        If plan.MarksTabShown Then pane.TabShown = True
+        ShowContents(pane, contents, updateList:=plan.UpdateList, keepMessage:=plan.KeepMessage)
         If Not samePath Then pane.FolderShownVersion += 1
         ' 読み込めたので、見出しの「開けません」の印と、その知らせを消す（M4-172）
         pane.ErrorNotice = Nothing
@@ -483,30 +487,29 @@ Public Class ExplorerForm
         Dim driveList As Boolean = DriveListLocation.IsPath(request.Path)
         ' 最初の右クリックを速くするため、起動後に 1 回だけ、右クリックメニューを裏で作っておく（M3-24。zip の中には OS 標準のメニューを出さない）
         If pane.Archive Is Nothing AndAlso Not driveList Then WarmUpContextMenu(contents)
-        If Not request.TabSwitch Then
-            If wasShown Then
+        Select Case plan.History
+            Case FolderHistoryUpdate.FromShown
                 UpdateHistory(pane, request.Path, request.HistoryIndex, leavingName, leavingView, keepResults)
-            Else
+            Case FolderHistoryUpdate.FromUnshown
                 ' タブを切り替えて、そのタブの表示を出す前に移った（一覧は前のタブのもの）。今の項目はそのままにして移る
                 ' （履歴が空なら、最初のフォルダを読み直した場合。新しい移動として足す。B-EX-02）
                 Dim paneHistory As NavigationHistory(Of HistoryEntry) = PaneTabOf(pane).History
                 UpdateHistory(pane, request.Path, request.HistoryIndex, If(paneHistory.Index >= 0, paneHistory.Current.FocusedName, Nothing), Nothing, keepResults:=True)
-            End If
-        End If
+        End Select
         ' 作り直すのを待っていた検索結果・候補の表示は、ほかの所へ移ったら捨てる（M4-172 のレビュー）
-        If Not request.Refresh Then pane.PendingSearchView = Nothing
+        If plan.ClearsPendingSearchView Then pane.PendingSearchView = Nothing
         ' 利用として数える（移った操作の種類による。02 §4.3、M1-91。タブの切り替えは数えない）
-        If Not request.Refresh AndAlso Not request.TabSwitch AndAlso Not driveList Then NoteNavigation(pane, request.Path, request.Usage, enteredZip)
-        If keepResults Then
+        If plan.CountsUsage Then NoteNavigation(pane, request.Path, request.Usage, enteredZip)
+        If plan.FollowUp = FolderFollowUp.KeepResultsList Then
             ' 一覧は検索結果のまま。範囲が「このフォルダ以下」の検索結果なら、下のフォルダが替わったので検索し直す（07 §1 #83）
             If Not samePath AndAlso Not pane.ShowingCandidates AndAlso pane.ShownQuery IsNot Nothing AndAlso QueryScope(pane.ShownQuery) <> SearchScope.All Then
                 ' 検索バーはアクティブなペインのもの。アクティブでないペインは、アクティブにしたときに検索し直す（M4-172）
                 If pane Is ActivePane Then RunSearch(pane) Else PaneTabOf(pane).SearchAgain = True
             End If
-        ElseIf request.RestoreView IsNot Nothing Then
+        ElseIf plan.FollowUp = FolderFollowUp.RestoreSearchView Then
             ' 履歴の検索結果・候補の表示へ戻った。そのときの行をそのまま出し直す
             RestoreSearchView(pane, request.RestoreView)
-        ElseIf view IsNot Nothing Then
+        ElseIf plan.FollowUp = FolderFollowUp.RestoreListState Then
             pane.RestoreListViewState(view)
             ' 名前を変えた・作った項目を選ぶ（M3-16・M3-17）
             ApplyReloadSelection(pane, request.Path)
@@ -514,11 +517,11 @@ Public Class ExplorerForm
             ' 選ぶ項目を渡されなければ、同じフォルダを開き直したときはフォーカスのあった項目を、上のフォルダへ移ったときは来た道のフォルダを選んで、
             ' 見える位置へ動かす（上へ・戻るは、呼び出し元が名前を渡す）
             ' 選ぶ項目がなければ、先頭の行を見える位置にする（前のフォルダのスクロール位置を残さない。B-EX-04）
-            If Not pane.SelectEntry(If(request.SelectName, If(samePath AndAlso Not request.TabSwitch, leavingName, cameFrom))) AndAlso pane.RowCount > 0 Then pane.List.EnsureVisible(0)
+            If Not pane.SelectEntry(If(request.SelectName, If(plan.SelectsLeavingName, leavingName, cameFrom))) AndAlso pane.RowCount > 0 Then pane.List.EnsureVisible(0)
         End If
         UpdateNavigationButtons(pane)
         ' サイドバーのツリーを、表示したフォルダまで開く（設定で ON のとき。検索結果・候補・zip の中では開かない。アクティブなペインだけ。02 §4.1。M4-161a）
-        If Not request.Refresh AndAlso Not keepResults AndAlso request.RestoreView Is Nothing AndAlso pane.Archive Is Nothing AndAlso Not pane.IsShowingResults AndAlso pane Is ActivePane Then RevealInSidebarTree(request.Path)
+        If plan.MayRevealInSidebar AndAlso pane.Archive Is Nothing AndAlso Not pane.IsShowingResults AndAlso pane Is ActivePane Then RevealInSidebarTree(request.Path)
         ' 表示したフォルダの直下を、索引にも反映する（閲覧時補正。02 §2.5、M1-59。サービスが裏で列挙し直して当てるので、待たない。zip の中は索引の外）
         Dim service As IndexService = AppServices.Index
         If service IsNot Nothing AndAlso pane.Archive Is Nothing AndAlso Not driveList Then
