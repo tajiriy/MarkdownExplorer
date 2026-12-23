@@ -475,12 +475,9 @@ Partial Public Class ExplorerForm
         Dim top As Integer = If(pane.List.VirtualListSize > 0 AndAlso pane.List.TopItem IsNot Nothing, pane.List.TopItem.Index, 0)
         Dim kept As New List(Of SearchResultRow)(pane.ResultRows)
         kept.RemoveAt(position)
-        pane.List.BeginUpdate()
-        Try
-            pane.List.SelectedIndices.Clear()
-            pane.List.VirtualListSize = 0
+        Using swap As New ListRowSwap(pane.List)
             pane.ResultRows = kept
-            pane.List.VirtualListSize = kept.Count
+            swap.Publish(kept.Count)
             Dim firstIndex As Integer = -1
             For Each row As SearchResultRow In selectedRows
                 Dim index As Integer = kept.IndexOf(row)
@@ -494,9 +491,7 @@ Partial Public Class ExplorerForm
             ' 消した行より後ろを見ていたなら、1 行ずれる
             Dim newTop As Integer = Math.Min(If(top > position, top - 1, top), kept.Count - 1)
             If newTop >= 0 Then pane.List.TopItem = pane.List.Items(newTop)
-        Finally
-            pane.List.EndUpdate()
-        End Try
+        End Using
         pane.List.Invalidate()
     End Sub
 

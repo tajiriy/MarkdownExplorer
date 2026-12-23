@@ -532,4 +532,39 @@ Partial Public Class ExplorerForm
         Friend Property TopName As String
     End Class
 
+    ''' <summary>
+    ''' 仮想リストの行を入れ替える間の、決まった前後の処理（検索結果・候補・知らせの 1 行・フォルダの一覧へ替えるとき）。<c>Using</c> で囲むと、描画を止め
+    ''' （BeginUpdate）、選択を消し、行の数を 0 にする（前の行の数のまま新しい行を引かれて、範囲の外を読まないように）。行を替えたら <see cref="Publish"/> で
+    ''' 新しい行の数を伝え、終わりに描画を戻す（EndUpdate）。何を選び・どこを見せるか（選ばない・先頭を選ぶ・複数を戻す・位置を保つ）は、所ごとに違うので、
+    ''' 呼び出し側が書く（<see cref="SelectAndFocus"/> は、1 つを選んでフォーカスを置く所だけ）。値型なので、割り当てを足さない。
+    ''' </summary>
+    Private Structure ListRowSwap
+        Implements IDisposable
+
+        Private ReadOnly _list As ListView
+
+        Friend Sub New(list As ListView)
+            _list = list
+            _list.BeginUpdate()
+            _list.SelectedIndices.Clear()
+            _list.VirtualListSize = 0
+        End Sub
+
+        ''' <summary>新しい行の数にする（行を替えた後で呼ぶ）。</summary>
+        Friend Sub Publish(count As Integer)
+            _list.VirtualListSize = count
+        End Sub
+
+        ''' <summary>index の行を選び、フォーカスを置く（見える位置へ動かすかは、呼び出し側が決める）。</summary>
+        Friend Sub SelectAndFocus(index As Integer)
+            _list.SelectedIndices.Add(index)
+            _list.Items(index).Focused = True
+        End Sub
+
+        Public Sub Dispose() Implements IDisposable.Dispose
+            _list.EndUpdate()
+        End Sub
+
+    End Structure
+
 End Class

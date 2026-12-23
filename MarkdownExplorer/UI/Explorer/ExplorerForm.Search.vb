@@ -623,23 +623,15 @@ Partial Public Class ExplorerForm
             rows.AddRange(notices)
             rows.AddRange(items)
         End If
-        pane.List.BeginUpdate()
-        Try
-            ' 行の数を 0 にしてから行を替える（前の行の数のまま新しい行を引かれて、範囲の外を読まないように）
-            pane.List.SelectedIndices.Clear()
-            pane.List.VirtualListSize = 0
+        ' 行の数を 0 にしてから行を替える（前の行の数のまま新しい行を引かれて、範囲の外を読まないように）
+        Using swap As New ListRowSwap(pane.List)
             pane.ResultRows = rows
-            pane.List.VirtualListSize = pane.ResultRows.Count
+            swap.Publish(pane.ResultRows.Count)
             ' 先頭の項目を選ぶ（知らせの行は飛ばす）
             Dim first As Integer = pane.ResultRows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
-            If first >= 0 Then
-                pane.List.SelectedIndices.Add(first)
-                pane.List.Items(first).Focused = True
-            End If
+            If first >= 0 Then swap.SelectAndFocus(first)
             If pane.ResultRows.Count > 0 Then pane.List.EnsureVisible(0)
-        Finally
-            pane.List.EndUpdate()
-        End Try
+        End Using
         UpdateResultSortArrow(pane)
         pane.List.Invalidate()
         pane.List.Update()
@@ -735,15 +727,10 @@ Partial Public Class ExplorerForm
         UpdateTabTitle(pane, SearchBox.Text)
         pane.FullTextProgressRow = Nothing
         If _showingSearchMessage Then ShowSearchMessage("")
-        pane.List.BeginUpdate()
-        Try
-            pane.List.SelectedIndices.Clear()
-            pane.List.VirtualListSize = 0
+        Using swap As New ListRowSwap(pane.List)
             pane.ResultRows = New List(Of SearchResultRow) From {SearchResultRow.Header(message)}
-            pane.List.VirtualListSize = pane.ResultRows.Count
-        Finally
-            pane.List.EndUpdate()
-        End Try
+            swap.Publish(pane.ResultRows.Count)
+        End Using
         ListViewSortArrow.Apply(pane.List, Nothing, False)
         pane.List.Invalidate()
         ItemCountLabel.PlainText = ""
@@ -860,19 +847,14 @@ Partial Public Class ExplorerForm
         End If
         pane.ShownFullTextQuery = Nothing
         pane.FullTextProgressRow = Nothing
-        pane.List.BeginUpdate()
-        Try
-            ' 行の数を 0 にしてからフォルダの項目に替える（検索結果の行の数のままフォルダの項目を引かれて、範囲の外を読まないように）
-            pane.List.SelectedIndices.Clear()
-            pane.List.VirtualListSize = 0
+        ' 行の数を 0 にしてからフォルダの項目に替える（検索結果の行の数のままフォルダの項目を引かれて、範囲の外を読まないように）
+        Using swap As New ListRowSwap(pane.List)
             pane.ResultRows = Nothing
             ' 下の場所がドライブの一覧なら、その行を作り直して戻る（02 §5.7。M4-270）。別の場所へ移るため（forFolder）なら作らない（移った先で作る）
             pane.DriveRows = If(Not forFolder AndAlso DriveListLocation.IsPath(pane.Contents.Path), BuildDriveRows(pane), Nothing)
             ApplyListColumns(pane, If(pane.DriveRows IsNot Nothing, ListColumns.Drives, ListColumns.Folder))
-            pane.List.VirtualListSize = pane.RowCount
-        Finally
-            pane.List.EndUpdate()
-        End Try
+            swap.Publish(pane.RowCount)
+        End Using
         pane.List.Invalidate()
         pane.UpdateSortArrow()
         ShowCount(pane, String.Format("{0:N0} 個の項目", pane.RowCount))
@@ -1126,25 +1108,19 @@ Partial Public Class ExplorerForm
         pane.ShownWithoutQuickAccess = False
         pane.ShownTotalCount = view.TotalCount
         If active AndAlso _showingSearchMessage Then ShowSearchMessage("")
-        pane.List.BeginUpdate()
-        Try
-            pane.List.SelectedIndices.Clear()
-            pane.List.VirtualListSize = 0
+        Using swap As New ListRowSwap(pane.List)
             ' 写して出す（一覧の行を後で書き換えても、履歴の表示は変えない）
             pane.ResultRows = New List(Of SearchResultRow)(view.Rows)
-            pane.List.VirtualListSize = pane.ResultRows.Count
+            swap.Publish(pane.ResultRows.Count)
             Dim focused As Integer = view.FocusedIndex
             If focused < 0 OrElse focused >= pane.ResultRows.Count OrElse pane.ResultRows(focused).Kind = SearchRowKind.Header Then
                 focused = pane.ResultRows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
             End If
             If focused >= 0 Then
-                pane.List.SelectedIndices.Add(focused)
-                pane.List.Items(focused).Focused = True
+                swap.SelectAndFocus(focused)
                 pane.List.EnsureVisible(focused)
             End If
-        Finally
-            pane.List.EndUpdate()
-        End Try
+        End Using
         If view.Candidates Then
             ListViewSortArrow.Apply(pane.List, Nothing, False)
         Else
@@ -1400,21 +1376,15 @@ Partial Public Class ExplorerForm
             kept = withDivider.Where(Function(row As SearchResultRow, i As Integer) Not row.IsFuzzyDivider OrElse
                                                                                     (i + 1 < withDivider.Count AndAlso withDivider(i + 1).Kind = SearchRowKind.Item)).ToList()
         End If
-        pane.List.BeginUpdate()
-        Try
-            pane.List.SelectedIndices.Clear()
-            pane.List.VirtualListSize = 0
+        Using swap As New ListRowSwap(pane.List)
             pane.ResultRows = kept
-            pane.List.VirtualListSize = kept.Count
+            swap.Publish(kept.Count)
             Dim position As Integer = If(selectRow Is Nothing, kept.FindLastIndex(Function(row) row.Kind = SearchRowKind.Item), kept.IndexOf(selectRow))
             If position >= 0 Then
-                pane.List.SelectedIndices.Add(position)
-                pane.List.Items(position).Focused = True
+                swap.SelectAndFocus(position)
                 pane.List.EnsureVisible(position)
             End If
-        Finally
-            pane.List.EndUpdate()
-        End Try
+        End Using
         pane.List.Invalidate()
         Dim items As Integer = kept.Where(Function(row) row.Kind = SearchRowKind.Item).Count()
         ' 件数は、行を除いたペインのもの（アクティブでなければ、アクティブにしたときに出す。M4-172 のレビュー）
@@ -1503,24 +1473,16 @@ Partial Public Class ExplorerForm
         pane.ShownSearch = Nothing
         pane.ShownWithoutQuickAccess = False
         UpdateTabTitle(pane)
-        pane.List.BeginUpdate()
-        Try
-            pane.List.SelectedIndices.Clear()
-            pane.List.VirtualListSize = 0
+        Using swap As New ListRowSwap(pane.List)
             pane.ResultRows = rows
-            pane.List.VirtualListSize = rows.Count
+            swap.Publish(rows.Count)
             ' 最初の項目を選ぶ（02 §3.1: 候補の先頭を選んだ状態にする。見出しは飛ばす）。作り直したときは、選んでいた項目を選び直す
             Dim first As Integer = If(selectPath Is Nothing, -1,
                                       rows.FindIndex(Function(row) row.Kind = SearchRowKind.Item AndAlso String.Equals(row.FullPath, selectPath, StringComparison.OrdinalIgnoreCase)))
             If first < 0 Then first = rows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
-            If first >= 0 Then
-                pane.List.SelectedIndices.Add(first)
-                pane.List.Items(first).Focused = True
-            End If
+            If first >= 0 Then swap.SelectAndFocus(first)
             If first >= 0 Then pane.List.EnsureVisible(first) Else If rows.Count > 0 Then pane.List.EnsureVisible(0)
-        Finally
-            pane.List.EndUpdate()
-        End Try
+        End Using
         ListViewSortArrow.Apply(pane.List, Nothing, False)
         pane.List.Invalidate()
         ItemCountLabel.PlainText = String.Format(Globalization.CultureInfo.CurrentCulture, "候補 {0:N0} 件", rows.Where(Function(row) row.Kind = SearchRowKind.Item).Count())
