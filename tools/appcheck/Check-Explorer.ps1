@@ -1363,14 +1363,24 @@ function Start-AddressEdit($s) {
     # アドレスバーを入力に切り替える（パンくずの空いた所のクリック。もう入力中ならそのまま）。入力欄の見えている Ui を返す
     $ui = Get-Ui $s
     if ($ui.Address -ne [IntPtr]::Zero -and [MdxAppCheck.Win32]::IsWindowVisible($ui.Address)) { return $ui }
-    $rect = Get-Rect $ui.Breadcrumb
-    $kids = @(Get-MsaaChildren $ui.Breadcrumb)
-    $x = $rect.Width - 40
-    if ($kids.Count -gt 0) { $x = [math]::Min($x, $kids[-1].Left + $kids[-1].Width - $rect.Left + 30) }
-    Send-PostedClick -Handle $ui.Breadcrumb -X $x -Y ([int]($rect.Height / 2))
-    return Wait-Until -Message 'アドレスの入力欄が出る' -Condition {
-        $now = Get-Ui $s
-        if ($now.Address -ne [IntPtr]::Zero -and [MdxAppCheck.Win32]::IsWindowVisible($now.Address)) { $now } else { $null }
+    # フォルダを移った直後は、パンくずを作り直している途中のことがある（読んだ階層の位置が古く、押した所が空いた所でない）。出なければ、
+    # 階層を読み直して押し直す（3 回まで。ほかの作業のビルドが走っていて重いときに、1 回では切り替わらないことがあった。2026-12-23）
+    for ($try = 1; $try -le 3; $try++) {
+        $ui = Get-Ui $s
+        $rect = Get-Rect $ui.Breadcrumb
+        $kids = @(Get-MsaaChildren $ui.Breadcrumb)
+        $x = $rect.Width - 40
+        if ($kids.Count -gt 0) { $x = [math]::Min($x, $kids[-1].Left + $kids[-1].Width - $rect.Left + 30) }
+        Send-PostedClick -Handle $ui.Breadcrumb -X $x -Y ([int]($rect.Height / 2))
+        try {
+            return Wait-Until -TimeoutMs $(if ($try -lt 3) { 1700 } else { 5000 }) -Message 'アドレスの入力欄が出る' -Condition {
+                $now = Get-Ui $s
+                if ($now.Address -ne [IntPtr]::Zero -and [MdxAppCheck.Win32]::IsWindowVisible($now.Address)) { $now } else { $null }
+            }
+        } catch {
+            if ($try -ge 3) { throw }
+            Start-Sleep -Milliseconds 400
+        }
     }
 }
 
