@@ -61,7 +61,7 @@ Partial Public Class ExplorerForm
             ' 隠した階層は、近いものを上にしてメニューに並べ、ボタンと区切りは捨てる
             For index As Integer = hidden - 1 To 0 Step -1
                 Dim segment As BreadcrumbSegment = _breadcrumbSegments(index)
-                Dim menuItem As New ToolStripMenuItem(segment.Name) With {.Tag = segment.Path, .ToolTipText = segment.Path}
+                Dim menuItem As New ToolStripMenuItem(ToolStripText.Escape(segment.Name)) With {.Tag = segment.Path, .ToolTipText = segment.Path}
                 AddHandler menuItem.Click, AddressOf BreadcrumbItem_Click
                 overflow.DropDownItems.Add(menuItem)
                 For Each item As ToolStripItem In groups(index)
@@ -144,7 +144,7 @@ Partial Public Class ExplorerForm
         Dim items As New List(Of ToolStripItem)()
         For Each folder As FileEntry In folders.Take(MaxBreadcrumbMenuItems)
             Dim folderPath As String = IO.Path.Combine(path, folder.Name)
-            Dim menuItem As New ToolStripMenuItem(folder.Name) With {.Tag = folderPath, .ToolTipText = folderPath}
+            Dim menuItem As New ToolStripMenuItem(ToolStripText.Escape(folder.Name)) With {.Tag = folderPath, .ToolTipText = folderPath}
             ' 表示中のフォルダへ続く階層に印を付ける（標準エクスプローラは太字。フォントを作らずに済む印にした）
             menuItem.Checked = String.Equals(folder.Name, nextName, StringComparison.OrdinalIgnoreCase)
             AddHandler menuItem.Click, AddressOf BreadcrumbItem_Click
@@ -176,7 +176,8 @@ Partial Public Class ExplorerForm
     End Sub
 
     Private Function CreateBreadcrumbButton(segment As BreadcrumbSegment) As ToolStripButton
-        Dim button As New ToolStripButton(segment.Name) With {
+        ' 名前の & は、ToolStrip がアクセスキーの印として消すので、2 つにして出す（「R&D」が「RD」と出ていた。B-EX-13 と同じ。M4-374）
+        Dim button As New ToolStripButton(ToolStripText.Escape(segment.Name)) With {
             .DisplayStyle = ToolStripItemDisplayStyle.Text,
             .AccessibleName = segment.Name,
             .Tag = segment.Path,
