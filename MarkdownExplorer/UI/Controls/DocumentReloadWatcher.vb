@@ -199,11 +199,6 @@ Friend NotInheritable Class DocumentReloadWatcher
         If Touches(e) Then PostToUi(Sub() Schedule(Nothing))
     End Sub
 
-    ''' <summary>読み直しを予約する（取りこぼした保存を拾うときなど。UI スレッド）。</summary>
-    Friend Sub ScheduleReload()
-        Schedule(Nothing)
-    End Sub
-
     ''' <summary>
     ''' 読めなかった（共有違反・書いている途中）ので、間を置いてやり直してよいか。<see cref="AutoReload.RetryCount"/> 回までは間を置いて True を返す（待つ間に
     ''' 別の読み込みが始まったかは、呼んだ側が確かめる）。それを超えたら、すぐに False を返す（前の表示を残す）。
