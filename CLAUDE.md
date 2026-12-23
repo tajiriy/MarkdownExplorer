@@ -43,6 +43,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 .\build.ps1 -SkipTests      # 単体テストを省略
 .\build.ps1 -Detailed       # 単体テストの出力を詳しくする（性能テストの測定値を表示する）
 .\build.ps1 -SkipPerformanceTests  # 性能テスト（TestCategory が Performance）だけを省略する（タスクごとのビルドの既定。06 §1.1 の 4）
+.\build.ps1 -LockedRestore  # NuGet をロックファイルのとおりに復元する（ずれていれば失敗する。release.ps1 が付ける）
 
 # 実行（.md を渡すとビューワ、フォルダを渡すとそのフォルダを開く。機能の実装後）
 .\MarkdownExplorer\bin\Debug\MarkdownExplorer.exe [パス]
@@ -50,6 +51,8 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 
 - 本体は旧形式（非 SDK 形式）の vbproj なので、`dotnet build` ではなく Visual Studio の MSBuild でビルドする。`build.ps1` が vswhere で環境内の最新の MSBuild を見つける。MSBuild や vstest.console.exe を直接呼ばず、`build.ps1` を使う。
 - 単体テストは `MarkdownExplorer.Tests/MarkdownExplorer.Tests.vbproj` を `build.ps1` が実行する（Visual Studio 同梱の `vstest.console.exe`、64bit のプロセス。実行した件数は、画面の出力ではなく TRX の集計で確かめる）。
+- `build.ps1` は、最後にビルドの警告の件数と、単体テストのスキップの件数（「スキップ n 件」と、機械で読む `MDX-SKIPPED=n`）を出す。どちらも 0 でなければ原因を調べる（`release.ps1` は、スキップがあれば中止する）。
+- NuGet は、`nuget.config`（復元元は nuget.org だけ）と `Directory.Build.props`（ロックファイル、脆弱性の警告 NU1901〜NU1904 をエラーにする、Release の pdb に作業のパスを残さない）で固定している。各プロジェクトの `packages.lock.json` はコミットする。パッケージを足す・上げるときは、ふつうにビルドしてロックファイルを更新し、同じコミットに入れる。NU1901〜NU1904 で止まったら（使っている部品に新しい脆弱性の知らせが出た）、直った版へ上げる。すぐ上げられないときは、部品と理由を 07 §2 に書き、`Directory.Build.props` の `NuGetAuditSuppress` でその知らせだけを外す（`NuGetAudit` を丸ごと切らない）。
 - Windows PowerShell 5.1 と PowerShell 7 のどちらでも動く。
 - 技術検証のコード（`spikes/`。M0 などで作る検証用の小さなプログラム。M4 の T9〜T11 を含む）は本体とは別扱いにする。本体のソリューションに含めず、`build.ps1` の対象外とし、Visual Studio の MSBuild（`build.ps1` と同じく vswhere で見つける）で直接ビルドしてよい。ビルドの方法は `spikes/README.md` に書く。
 - ビルドが MSB3027 / MSB3021（exe がロックされてコピーできない）で失敗したら、起動中の `MarkdownExplorer.exe` が原因。コードの問題ではない。動作確認で自分が起動したものなら終了させ、そうでなければユーザーにアプリの終了を頼む。
@@ -63,6 +66,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - 画面を変えたら、アプリを起動して確認する。手引き（守ること・効くやり方・注意）は `docs/08-app-checks.md`、道具は `tools/appcheck/AppCheck.psm1`（`Invoke-AppCheck` で起動から後始末までを囲む）。確認で新しく分かったことは、メモリではなく 08 に足す（ユーザーが読めるように）。
 - アプリでの確認では、利用者の保存データ（`%LOCALAPPDATA%\MarkdownExplorer`。設定・索引・利用の記録）を書き換えない。Debug ビルドを、環境変数 `MDEXPLORER_DEBUG_DATA_DIR` に一時フォルダの絶対パスを入れて起動する（`docs/07-decision-log.md` §1 の 263。M4-00）。利用者のアプリ（Release）は起動したままでよい（Debug は単一インスタンスの見分けが違い、並べて起動できる。M4-197）。同じ見分けの MarkdownExplorer（ほかの Debug など）が起動していれば確かめない（引数がそちらに渡るため。道具が見分けて断る）。更新（02 §11）を確かめるときは、Debug ビルドで環境変数 `MDEXPLORER_DEBUG_UPDATE_URL` に `http://127.0.0.1:<port>/...` の偽のサーバーの URL を入れる（本物の GitHub にはつながない）。再起動まで確かめるときは、Debug の出力を一時フォルダに写してから起動する（更新がビルドの出力を置き換えないように。04 §13）。終わったら、本物の保存先のファイルの一覧・大きさ・更新日時が変わっていないことを確かめる（利用者のアプリが起動中なら比べられないので、アプリが確認用の保存先の印を取ったことで代える。道具がする。08 §1）。Release の exe は環境変数を読まず、本物の保存先を使うので、Release で時間を測るときは 07 §1 の 263 の一時的な変更をしてから起動し、利用者のアプリを閉じてもらう（計測用の Release は利用者のアプリと同じ見分けなので、引数がそちらに渡る。道具は Release を扱わないので見張らない）。
 - 単体テストでは、実際の `%LOCALAPPDATA%\MarkdownExplorer` やユーザーのフォルダを読み書きしない。保存先とファイルシステムを差し替えられるようにし、一時フォルダを使う。
+- Debug 用の環境変数（`MDEXPLORER_DEBUG_*`）を読むコードと、その名前の定数は、`#If DEBUG Then` の中にだけ書く（Release の exe は読まない）。`#If DEBUG` の外で `Environment.GetEnvironmentVariable` を使うときは、見張りのテスト（`RepositoryGuardTests` の `AllowedEnvironmentReads`）の一覧に足す。
 - `.md` の関連付け（HKCU のレジストリ）、OneDrive のファイルの状態、一時フォルダの外のファイルなど、ユーザーの環境を変える動作確認は実行しない。`docs/07-decision-log.md` §3 に積み、ユーザーにまとめて頼む。ファイル操作の動作確認は一時フォルダの中で行う。
 - NuGet パッケージと同梱する JS ライブラリは、許容的なライセンス（MIT・BSD・Apache-2.0 など）で net48 か netstandard2.0 に対応していれば、承認なしで追加してよい。理由・ライセンスをコミットメッセージと `docs/07-decision-log.md` §2 に、ライセンス表記を `THIRDPARTY-NOTICES.txt` に書く。それ以外はユーザーに確認する。
 
@@ -92,7 +96,8 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 | `MarkdownExplorer/` | 本体（WinForms / 旧形式 vbproj / net48）。エントリポイントは `My.MyApplication` → `App\HostForm`（常に非表示のメインフォーム。04 §10。起動の引数で `UI\Explorer\ExplorerForm` か `UI\Viewer\ViewerForm` を開く）。`App/`（起動・サービスの組み立て・WebView2 の共有の環境・自動更新の段取りと更新中の印・独自スタイルの一覧と見張り）、`UI/Explorer|Viewer|Settings|Update|Controls/`、`Platform/`（P/Invoke・COM・OS の実装）、`Assets/web/`（WebView2 のページ・CSS・同梱の JS） |
 | `MarkdownExplorer.Core/` | UI に依存しないロジック（VB / netstandard2.0 / SDK 形式）。`Index/`（名前索引・スキャン・変更監視・索引のサービス）、`Search/`、`FullText/`（本文索引。SQLite FTS5・`fulltext.db`）、`QuickAccess/`、`Rules/`（除外ルール）、`Settings/`、`FileSystem/`（列挙・場所の確かめ・読み込みの関所など）、`Storage/`、`Logging/`、`Documents/`（文字コード・Markdown の変換・サニタイズ・ページとのやり取り）、`Preview/`、`Viewer/`、`Startup/`（起動の引数・関連付け・ウィンドウの題）、`Tabs/`（タブ・ペインの状態と履歴の規則・タブの帯の幅の計算）、`Export/`（PDF 出力の CSS・用紙・プレビューの配置）、`Editing/`（簡易編集。ソースとの対応・打った文字の書き方・編集の状態と元に戻す・ブロックの削除と足し・段落の中の行・表の操作・図のソース・右クリックの足す項目・読み書き）、`Update/`（自動更新。リリースの読み取り・版の比べ方・zip の確かめと展開・引数の組み立て・配布フォルダの zip の選び方と `.sha256`）、`Archives/`（zip。zip の中のパスの形・目録の読み取り・取り出しと置き場・すべて展開とコピー・圧縮・中の書き直しと貼り付けの計画・CRC-32。04 §15） |
 | `MarkdownExplorer.Updater/` | 自動更新の更新用の exe（VB / net48 / WinExe / SDK 形式。04 §10.1。M4-63）。ほかの DLL に依存しない（引数の組み立ては Core の `Update\CommandLineText.vb` をリンクして共有する）。本体の vbproj の `ProjectReference`（参照はしない）で本体の出力にコピーされ、配布 zip に入る |
-| `MarkdownExplorer.Tests/` | Core の単体テスト・性能テスト（VB / net48。MSTest）。ソリューションに入っている。更新用の exe の置き換えの処理も、プロジェクトを参照して確かめる |
+| `MarkdownExplorer.Tests/` | Core の単体テスト・性能テスト（VB / net48。MSTest）。ソリューションに入っている。更新用の exe の置き換えの処理も、プロジェクトを参照して確かめる。`Guards/` は、リポジトリの決まりの見張り（64bit の設定、`AutoScaleMode`、Debug 用の環境変数、`.vb` の BOM、ライセンス表記、同梱の JS・CSS のハッシュの台帳 `TestData/web-lib-hashes.txt`） |
+| `nuget.config`・`Directory.Build.props` | NuGet の復元元・ロックファイル・脆弱性の警告、Release の pdb のパス（全プロジェクトに効く。`spikes/` は `spikes/Directory.Build.props` で外している） |
 | `docs/` | 仕様書 |
 | `spikes/` | 技術検証のコード（M0 などで作る）。本体のソリューションに含めず、`build.ps1` の対象外 |
 | `build.ps1` | ビルドと単体テスト |
@@ -142,7 +147,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 
 - セマンティックバージョニング。バージョンの正は `MarkdownExplorer/My Project/AssemblyInfo.vb`。`AssemblyVersion` と `AssemblyFileVersion` を同じ `X.Y.Z.0` にそろえる（`release.ps1` が確認する）。Core などのプロジェクトを足したら、そちらも同時に上げる（Core と更新用の exe〔`MarkdownExplorer.Updater`〕の vbproj の `Version`・`AssemblyVersion`・`FileVersion`。`release.ps1` は更新用の exe の版も確かめる）。
 - 今の版は `0.9.22.0`（23 回目のリリースの版。2026-12-21 にユーザーが決めた。版の経緯は 07 §4 の 7）。版はエクスプローラ・ビューワのウィンドウの題にも出る（先頭 3 つ。Core の `AppTitle`。03 §4）。次の版の番号はユーザーに確認する。
-- リリースはユーザーに頼まれたときに作る。`release.ps1` が、Release のビルドと単体テスト → exe の確認（バージョン、64bit）→ zip 化（隣に `.sha256` とリリースノートの `.md` も作る）→ push → タグ `vX.Y.Z` → `gh release create`（3 つを添える）を行う。手順を手で再現しない。
+- リリースはユーザーに頼まれたときに作る。`release.ps1` が、Release のビルド（NuGet はロックファイルのとおりに復元）と単体テスト（スキップがあれば中止）→ exe の確認（バージョン、64bit）→ zip 化（隣に `.sha256` とリリースノートの `.md` も作る。zip の中身・リリースノートの版・追跡外のファイルも確かめる）→ タグ `vX.Y.Z` → main とタグをまとめて push → `gh release create`（3 つを添える）→ 添付の照合を行う。手順を手で再現しない。途中で失敗したら、表示された案内に従う（タグだけができていれば、もう一度実行すると続きから進む）。
 
 ```powershell
 .\release.ps1 -NotesFile release-notes-vX.Y.Z.md            # リリースを作成する
@@ -173,6 +178,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - `.vb` など Visual Studio のファイルは BOM 付き UTF-8（`.vbproj` は BOM なし）。既存のファイルに合わせる。
 - `.ps1` は BOM 付き UTF-8。BOM がないと Windows PowerShell 5.1 が日本語を Shift-JIS として読み、構文エラーになる。
 - `.md` は UTF-8（BOM なし）。
+- 同梱の第三者の JS・CSS（`MarkdownExplorer/Assets/web/lib/**` と `css/github-markdown.css`）は、改行を変換しない（`.gitattributes` の `-text`。公式の配布物のバイトのまま配る）。SHA-256 の台帳（`MarkdownExplorer.Tests/TestData/web-lib-hashes.txt`）を単体テスト（`WebAssetHashesTests`）が照合する。更新するときは、公式の配布物と照合してから台帳を書き換える。`-text` にする前（2026-12-23 より前）に取り出した作業ツリーでは、これらが CRLF のまま残ってテストが落ちる。そのときは取り出し直す（該当のファイルを消してから `git checkout -- MarkdownExplorer/Assets/web`）。
 
 ## 言語
 
