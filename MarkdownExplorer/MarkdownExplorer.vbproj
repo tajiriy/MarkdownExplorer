@@ -398,6 +398,7 @@
       <SubType>Component</SubType>
     </Compile>
     <Compile Include="UI\Controls\DocumentLinkRouter.vb" />
+    <Compile Include="UI\Controls\DpiHandles.vb" />
     <Compile Include="UI\Controls\DocumentReloadWatcher.vb" />
     <Compile Include="UI\Controls\DocumentWebView.vb" />
     <Compile Include="UI\Controls\EditorLauncher.vb" />

@@ -135,6 +135,11 @@ Public Class ExplorerForm
         End If
     End Sub
 
+    ''' <summary>窓を最初から拡大率の違うモニターに作ったときの手当て（子のハンドルを作る前に、システムの DPI のモニターへ置く。M4-371）。</summary>
+    Private Sub ExplorerForm_HandleCreated(sender As Object, e As EventArgs) Handles MyBase.HandleCreated
+        DpiHandles.MoveToSystemDpiMonitor(Me)
+    End Sub
+
     Private Sub ExplorerForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
         ' 画面のフォント（02 §10、M4-12）
         UiFonts.Apply(Me)
