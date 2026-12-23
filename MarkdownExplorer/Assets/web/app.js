@@ -2,6 +2,44 @@
 // 名前付きのグローバル（window.名前）には頼らない（本文の要素の id で差し替えられないように。04 §7.1）。同梱のライブラリは、読み込んだ直後に受け取っておく。
 'use strict';
 (function () {
+  const state = {
+    // CSP で止めたものを、ホストの記録に残した数（本文 1 つにつき MaxViolationReports まで）
+    violationReports: 0,
+    // 読み込んだ Mermaid（読み込む前は null）
+    mermaidApi: null,
+    // 本文の描画の世代（本文を替えるたびに進める。前の本文の図の描画・位置の保ち直しは、世代が違えば打ち切る）
+    renderGeneration: 0,
+    // 描いた図の数（図の要素の id に使う）
+    diagramCount: 0,
+    // 今の本文の図の描画が終わる（描き終えた・打ち切った・図がない）と解ける Promise（PDF 出力の準備が待つ。M4-42）
+    diagramsDone: Promise.resolve(),
+    // 同じ文書の描き直し（位置を保つ描き直し。簡易編集・自動リロード・F5）では、前に描いた同じ図の SVG を、本文を出すときにそのまま使う（直すたびに図が
+    // 描き直されてちらつかないように。04 §7.4。M4-57）。キーは配色と図の文字。同じ図がいくつあっても、それぞれの SVG を順に使う。SVG は Mermaid が
+    // 描いたもの（securityLevel: 'strict'）だけで、ホストからは受け取らない
+    shownDiagrams: new Map(),
+    // 前の本文で描いた図（描き直しのとき、本文を出す所で使い回す）
+    reusableDiagrams: new Map(),
+    // ページ内検索の状態: 今の本文の番号（Markdown の本文でなければ null）・文字のノードの対応・一致を囲んだ mark の並び・今の一致の番号
+    findSequence: null,
+    findSegments: [],
+    findHits: [],
+    findCurrent: -1,
+    // 編集モードの目印（本文のメッセージの edit。null なら閲覧モード）。目印の合う data-run の span だけを、それぞれ編集の入れ物（contenteditable）にする
+    // （カーソルと選択はランの外へ出ない。生の HTML に書いた data-run は目印が合わないので直せない）
+    editToken: null,
+    // メニューごとの番号。同じ番号の editmenuclose が届くまで、メニューを出している間とする（M4-239）
+    editMenuId: 0,
+    // 右クリックメニューを出している間か
+    editMenuOpen: false,
+    // ソースの編集の入力欄（出していなければ null。box・area・block・index）
+    sourceEditor: null,
+    // 足す入力欄の状態
+    // （出していなければ null。id・kind・block・parts〔本文に入れた要素。表は行〕・rows〔parts ごとの入力欄の並び。表はセル、ほかは 1 つ〕・
+    // inputs〔入力欄をすべて順に並べたもの〕・make〔次の入力欄を作る〕・hint〔空の間の案内〕）
+    insertEditor: null
+  };
+
+  // ==== 描画の土台（本文の入れ物・コードの強調・コピーボタン・共通の道具） ====
   const content = document.getElementById('content');
 
   // コンパクト表示（プレビュー。02 §6.2。M2-31）。テンプレートの URL の ?compact で決める（ビューワは付けない）。最初の表示から効く
@@ -11,10 +49,9 @@
 
   // CSP で止めたものを、ホストの記録に残す（04 §7。同梱のライブラリが CSP に触れていないかを確かめるため。M2-21）。本文 1 つにつき 10 件まで
   const MaxViolationReports = 10;
-  let violationReports = 0;
   document.addEventListener('securitypolicyviolation', function (event) {
-    if (violationReports >= MaxViolationReports) return;
-    violationReports++;
+    if (state.violationReports >= MaxViolationReports) return;
+    state.violationReports++;
     window.chrome.webview.postMessage({
       type: 'csp',
       directive: String(event.effectiveDirective || event.violatedDirective || ''),
@@ -46,253 +83,77 @@
     }
   }
 
-  // 数式（KaTeX。M2-22）。class="math" の span（文中）・div（別行）の文字を読み、区切り（\(…\)・\[…\]）を外して描く。要素には katex.render の
-  // 結果だけを入れる（innerHTML で読み書きしない。生の HTML で書いた class="math" の要素もサニタイズを通るため。M2-11）。\href などの外へつながる
-  // コマンドは使わせない（trust: false）。書き間違いは、例外にせずに赤い文字で出す（throwOnError: false）。極端な大きさ・展開は区切る
-  const MathOptions = { throwOnError: false, trust: false, strict: 'ignore', maxSize: 50, maxExpand: 1000 };
-  // 数式の多い本文は、見えている所とその上下の数式だけを描き、残りは近づいたときに描く（M3-00o。数式 2,000 個ほどの文書で、すべてを先に描くと、
-  // KaTeX の変換と出力の配置で 2〜3 秒かかり、本文が出るのを待たせるため）。描く前の数式は文字を透明にしておく（TeX の文字を見せない）。
-  // 見出しの中の数式は、目次の文字に使うので先に描く。数が少ない本文は、今までどおりすべて先に描く
-  const EagerMathLimit = 50;
-  const LazyMathMargin = '150% 0px';
-  let mathObserver = null;
-  function renderMath(root, lazy) {
-    if (!mathRenderer) return;
-    const elements = root.querySelectorAll('span.math, div.math');
-    if (!lazy || elements.length <= EagerMathLimit || typeof IntersectionObserver !== 'function') {
-      for (let i = 0; i < elements.length; i++) renderMathElement(elements[i]);
-      return;
+  function escapeHtml(text) {
+    return text.replace(/[&<>]/g, function (c) { return c === '&' ? '&amp;' : (c === '<' ? '&lt;' : '&gt;'); });
+  }
+
+  // 描いた後の次のフレーム（requestAnimationFrame の後の setTimeout）で callback を 1 回だけ呼ぶ。ページが見えないとき（最小化など）はフレームが
+  // 来ないので、100 ms で呼ぶ（図を描き始められるように）
+  function afterNextPaint(callback) {
+    let done = false;
+    function run() {
+      if (done) return;
+      done = true;
+      callback();
     }
-    const observer = new IntersectionObserver(function (entries) {
-      // 本文を替えた後に届いた、前の本文の知らせは使わない
-      if (observer !== mathObserver) return;
-      for (let i = 0; i < entries.length; i++) {
-        const target = entries[i].target;
-        // 同じ数式の知らせが続けて届いても、2 回は描かない（描いた後の文字を TeX として描き直さない）
-        if (!entries[i].isIntersecting || !target.classList.contains('math-pending')) continue;
-        observer.unobserve(target);
-        renderMathElement(target);
-      }
-    }, { rootMargin: LazyMathMargin });
-    mathObserver = observer;
-    for (let i = 0; i < elements.length; i++) {
-      const element = elements[i];
-      if (element.closest('h1, h2, h3, h4, h5, h6')) {
-        renderMathElement(element);
-        continue;
-      }
-      element.classList.add('math-pending');
-      observer.observe(element);
+    window.requestAnimationFrame(function () { setTimeout(run, 0); });
+    setTimeout(run, 100);
+  }
+
+  // コードのコピーボタン（02 §7.4。M2-27）。本文のコードブロック（pre > code）ごとに右上に置く（図・フロントマターには付けない）。押すとコードの文字を
+  // クリップボードへ書く（ページの中の操作。ホストは通さない）。ボタンは DOM で作り、本文の HTML には混ぜない
+  const CopyLabel = 'コピー';
+  function addCopyButtons(root) {
+    const blocks = root.querySelectorAll('pre > code');
+    for (let i = 0; i < blocks.length; i++) {
+      const pre = blocks[i].parentElement;
+      if (pre.classList.contains('mermaid') || pre.closest('details.front-matter')) continue;
+      // コードブロックは横にスクロールするので、ボタンは pre の外（包む入れ物の右上）に置く
+      const wrapper = document.createElement('div');
+      wrapper.className = 'code-block';
+      pre.parentNode.insertBefore(wrapper, pre);
+      wrapper.appendChild(pre);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'code-copy';
+      button.textContent = CopyLabel;
+      button.setAttribute('aria-label', 'コードをコピー');
+      button.addEventListener('click', onCopyClick);
+      wrapper.appendChild(button);
     }
   }
 
-  // 近づいたときに描く数式の見張りをやめる（本文を替えるとき）
-  function stopLazyMath() {
-    if (mathObserver) {
-      mathObserver.disconnect();
-      mathObserver = null;
-    }
-  }
-
-  function renderMathElement(element) {
-    element.classList.remove('math-pending');
-    const display = element.tagName === 'DIV';
-    const source = stripMathDelimiters(element.textContent);
-    try {
-      mathRenderer.render(source, element, Object.assign({ displayMode: display }, MathOptions));
-    } catch (e) {
-      // 描けない数式は、そのまま出す
-    }
-  }
-
-  function stripMathDelimiters(text) {
-    const source = text.trim();
-    if (source.length >= 4) {
-      const open = source.substring(0, 2);
-      const close = source.substring(source.length - 2);
-      if ((open === '\\(' && close === '\\)') || (open === '\\[' && close === '\\]')) return source.substring(2, source.length - 2);
-    }
-    return source;
-  }
-
-  // 図（Mermaid。M2-23）。約 5.8MB あるので、図のある本文を出すときに初めて読み込む（script 要素を足す。アプリの資産なので CSP の script-src で
-  // 許している）。描くのは class="mermaid" の pre・div で、文字は textContent で読む（生の HTML で書いた要素もサニタイズを通るので）。
-  // securityLevel: 'strict'（図の中の HTML のタグ・リンクのスクリプトを使わせない。図のリンク自体は残るので、クリックはページが横取りして本文のリンクの規則に回す）のまま描き、結果の SVG（Mermaid が DOMPurify で
-  // 整えたもの）を入れる。書き間違いの図は、元の文字のまま出す。配色は prefers-color-scheme に合わせる
-  const MermaidScript = 'lib/mermaid/mermaid.min.js';
-  const darkScheme = window.matchMedia('(prefers-color-scheme: dark)');
-  let mermaidApi = null;
-  let mermaidLoading = null;
-  let renderGeneration = 0;
-  let diagramCount = 0;
-  // 今の本文の図の描画が終わる（描き終えた・打ち切った・図がない）と解ける Promise（PDF 出力の準備が待つ。M4-42）
-  let diagramsDone = Promise.resolve();
-  // 同じ文書の描き直し（位置を保つ描き直し。簡易編集・自動リロード・F5）では、前に描いた同じ図の SVG を、本文を出すときにそのまま使う（直すたびに図が
-  // 描き直されてちらつかないように。04 §7.4。M4-57）。キーは配色と図の文字。同じ図がいくつあっても、それぞれの SVG を順に使う。SVG は Mermaid が
-  // 描いたもの（securityLevel: 'strict'）だけで、ホストからは受け取らない
-  let shownDiagrams = new Map();
-  let reusableDiagrams = new Map();
-  // 箱のラベルの折り返す幅（px。02 §7.5。M4-116。07 §1 の 446）。Mermaid 12 の既定の 120（11 は 200）では、日本語は細かく折り返したり、1 文字だけ
-  // 次の行に送られたりしやすい。12 は図の種類ごとに持つので、持っている 4 つすべてに渡す。図のフロントマター（config）・%%{init}%% で指定した幅が勝つ
-  const DiagramWrappingWidth = 300;
-  // 図のラベルの幅の誤差を吸収する（04 §7。M4-116。07 §1 の 361）。Mermaid（11・12）は、ラベルに折り返す幅を max-width として付けて幅を測り、測った幅が
-  // 折り返す幅と厳密に等しいときだけ折り返しに切り替える。表示の倍率（表示スケール × ズーム）が 1 でないと、測った幅が 200.00003 などになって
-  // 折り返さず、1 行のまま箱で切れる。図を描いている間だけ、foreignObject の直下の要素の幅が max-width との差 LabelWidthTolerance 未満なら、
-  // max-width ちょうどにして返す（max-width で抑えた幅は max-width を超えないので、1 行で収まる文字の幅を直しても、折り返しの箱に 1 行で入るだけ）
-  const LabelWidthTolerance = 0.5;
-  let drawingDiagrams = 0;
-  let labelMeasureInstalled = false;
-
-  function installLabelMeasure() {
-    if (labelMeasureInstalled) return;
-    labelMeasureInstalled = true;
-    const measure = HTMLElement.prototype.getBoundingClientRect;
-    HTMLElement.prototype.getBoundingClientRect = function () {
-      const rect = measure.call(this);
-      if (drawingDiagrams === 0) return rect;
-      const parent = this.parentNode;
-      if (!parent || parent.localName !== 'foreignObject' || parent.namespaceURI !== 'http://www.w3.org/2000/svg') return rect;
-      const maxWidth = this.style.maxWidth;
-      if (!/^\d+(\.\d+)?px$/.test(maxWidth)) return rect;
-      const limit = parseFloat(maxWidth);
-      if (Math.abs(rect.width - limit) >= LabelWidthTolerance) return rect;
-      return new DOMRect(rect.x, rect.y, limit, rect.height);
+  function onCopyClick(event) {
+    const button = event.currentTarget;
+    const code = button.parentElement ? button.parentElement.querySelector('pre > code') : null;
+    if (!code) return;
+    const done = function (text) {
+      button.textContent = text;
+      // 続けて押したときは、最後に押してから 1.5 秒で戻す
+      clearTimeout(button.resetTimer);
+      button.resetTimer = setTimeout(function () { button.textContent = CopyLabel; }, 1500);
     };
-  }
-
-  // 図を 1 つ描く（描いている間だけ、ラベルの幅の誤差を吸収する）
-  async function renderDiagram(api, id, source) {
-    installLabelMeasure();
-    drawingDiagrams++;
-    try {
-      return await api.render(id, source);
-    } finally {
-      drawingDiagrams--;
-    }
-  }
-
-  function diagramKey(source) {
-    return (darkScheme.matches ? 'dark' : 'default') + '\n' + source;
-  }
-
-  function rememberDiagram(key, svg) {
-    const list = shownDiagrams.get(key);
-    if (list) list.push(svg); else shownDiagrams.set(key, [svg]);
-  }
-
-  // 前の本文で描いた同じ図があれば、その SVG を入れる（本文を出した直後に呼ぶ。入れた図は、後の描画で描かない）
-  function reuseDiagrams(root) {
-    if (reusableDiagrams.size === 0) return;
-    const elements = root.querySelectorAll('pre.mermaid, div.mermaid');
-    for (let i = 0; i < elements.length; i++) {
-      const element = elements[i];
-      const source = element.textContent;
-      const key = diagramKey(source);
-      const list = reusableDiagrams.get(key);
-      if (!list || list.length === 0) continue;
-      const svg = list.shift();
-      element.dataset.mermaidSource = source;
-      element.dataset.mermaidReused = '1';
-      element.innerHTML = svg;
-      element.classList.add('mermaid-diagram');
-      rememberDiagram(key, svg);
-    }
-  }
-
-  function loadMermaid() {
-    if (mermaidApi) return Promise.resolve(mermaidApi);
-    if (!mermaidLoading) {
-      mermaidLoading = new Promise(function (resolve, reject) {
-        const script = document.createElement('script');
-        script.src = MermaidScript;
-        script.onload = function () {
-          // 読み込んだ直後に受け取っておく（名前付きのグローバルには、後から頼らない。本文の要素の id には user-content- が付き、name 属性は
-          // サニタイズで落ちるので、この時点の mermaid が本文の要素に差し替えられることはない。04 §7.1）
-          mermaidApi = (typeof mermaid === 'object' && mermaid) ? mermaid : null;
-          if (mermaidApi) resolve(mermaidApi); else reject(new Error('Mermaid がない'));
-        };
-        script.onerror = function () { reject(new Error('Mermaid を読み込めない')); };
-        document.head.appendChild(script);
-      });
-      // 読み込めなかったときは、次の図のある本文で読み直す
-      mermaidLoading.catch(function () { mermaidLoading = null; });
-    }
-    return mermaidLoading;
-  }
-
-  // onDrawn は、図を描き終えたときに描いた数で呼ぶ（打ち切った・図がない・読み込めなかったときは呼ばない）。finished は、図の描画が終わったとき
-  // （描き終えた・打ち切った・図がない・読み込めなかった）に必ず呼ぶ（PDF 出力の準備が待つ。M4-42）
-  function renderDiagrams(root, onDrawn, finished) {
-    const done = typeof finished === 'function' ? finished : function () { };
-    // 前の本文の SVG を使った図（reuseDiagrams）は描かない
-    const elements = Array.prototype.filter.call(root.querySelectorAll('pre.mermaid, div.mermaid'), function (element) {
-      return element.dataset.mermaidReused !== '1';
-    });
-    if (elements.length === 0) {
-      done();
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+      done('コピーできません');
       return;
     }
-    // 描き直し（配色の変更）でも元の文字を使えるように、描く前に覚えておく
-    for (let i = 0; i < elements.length; i++) elements[i].dataset.mermaidSource = elements[i].textContent;
-    const generation = renderGeneration;
-    loadMermaid().then(function (api) {
-      if (generation === renderGeneration) return drawDiagrams(api, elements, generation);
-      return -1;
-    }).then(function (drawn) {
-      if (drawn >= 0 && onDrawn) onDrawn(drawn);
-    }).catch(function () {
-      // 図は元の文字のまま出す
-    }).then(done, done);
+    navigator.clipboard.writeText(code.textContent).then(function () { done('コピーしました'); }, function () { done('コピーできません'); });
   }
 
-  // 図の描き方（本文の図と、図の編集の図で同じもの。配色は今の配色）。見た目（look）と並べ方（layout）は渡さず、Mermaid 12 の既定（図の種類ごとの
-  // neo・classic と ELK）に任せる（02 §7.5。07 §1 の 445）
-  function initializeMermaid(api) {
-    // 図の種類ごとに別のオブジェクトにする（Mermaid が設定に書き足しても、ほかの種類に移らないように）
-    api.initialize({
-      startOnLoad: false,
-      securityLevel: 'strict',
-      suppressErrorRendering: true,
-      theme: darkScheme.matches ? 'dark' : 'default',
-      fontFamily: '"Segoe UI", "Yu Gothic UI", Meiryo, sans-serif',
-      flowchart: { wrappingWidth: DiagramWrappingWidth },
-      state: { wrappingWidth: DiagramWrappingWidth },
-      usecase: { wrappingWidth: DiagramWrappingWidth },
-      agentflow: { wrappingWidth: DiagramWrappingWidth }
-    });
-  }
-
-  // 描いた図の数を返す（打ち切ったときは -1）
-  async function drawDiagrams(api, elements, generation) {
-    let drawn = 0;
-    initializeMermaid(api);
-    for (let i = 0; i < elements.length; i++) {
-      const element = elements[i];
-      const source = element.dataset.mermaidSource;
-      if (typeof source !== 'string') continue;
-      const id = 'mermaid-diagram-' + (++diagramCount);
-      try {
-        // 書き間違いの図は描かない（元の文字のまま）
-        if (!(await api.parse(source, { suppressErrors: true }))) continue;
-        const key = diagramKey(source);
-        const result = await renderDiagram(api, id, source);
-        if (generation !== renderGeneration) return -1;
-        element.innerHTML = result.svg;
-        element.classList.add('mermaid-diagram');
-        rememberDiagram(key, result.svg);
-        drawn++;
-      } catch (e) {
-        // 描けない図は、そのまま出す
-      } finally {
-        // 描くときに Mermaid が body に作る一時の要素が残っていたら消す
-        const leftover = document.getElementById('d' + id);
-        if (leftover) leftover.remove();
-      }
-      if (generation !== renderGeneration) return -1;
+  function languageOf(element) {
+    const prefix = 'language-';
+    for (let i = 0; i < element.classList.length; i++) {
+      const name = element.classList[i];
+      if (name.indexOf(prefix) === 0 && name.length > prefix.length) return name.substring(prefix.length);
     }
-    return drawn;
+    return null;
   }
 
+  function delay(milliseconds) {
+    return new Promise(function (resolve) { setTimeout(resolve, milliseconds); });
+  }
+
+  // ==== 位置の保持・リンク・マウスとホイール ====
   // 再描画（M2-25。04 §7 の「再描画」）。同じ文書を描き直すときは、見えている位置を保つ。画面の上端にかかる、行番号（data-line）の付いた要素を
   // 目印にして、描き直した後に同じ行の要素を同じ高さに戻す（同じ行がなければ、その前で最も近い行。目印がなければ、スクロールの位置をそのまま戻す）。
   // 描き直した後に画像の読み込み・図・数式で高さが変わっても、利用者が操作する（ホイール・キー・クリック・タッチ）までの間（2 秒まで）は、目印の位置に戻し続ける
@@ -362,6 +223,326 @@
     scrollKeeper = null;
   }
 
+  // リンク（04 §7・§7.1。M2-26）。本文のリンクのクリック・中クリックを横取りして、ページは遷移しない。本文の中の見出し・脚注（#…）はここでスクロールし、
+  // それ以外はホストへ送る（ホストが規則で開く）。中クリック・Ctrl+クリック・Shift+クリックは「新しいウィンドウで」の印を付ける
+  function onLinkClick(event) {
+    if (event.type === 'auxclick' && event.button !== 1) return;
+    const target = event.target;
+    if (!target || typeof target.closest !== 'function') return;
+    // 図（SVG）のリンクも横取りする（SVG の a は xlink:href のこともあり、a[href] では当たらない。ページが遷移すると本文が失われる。M4-284）。
+    // 値は生のまま送り、ホストが文書を基準に解いて、本文のリンクと同じ規則にかける
+    const anchor = target.closest('a');
+    if (!anchor || !content.contains(anchor)) return;
+    let href = anchor.getAttribute('href');
+    if (href === null) href = anchor.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+    if (href === null) return;
+    event.preventDefault();
+    // 編集モードでは、リンクは開かない（リンクの中の文字にカーソルを置けるように。閲覧モードに戻すと開ける。02 §7.7）
+    if (state.editToken) return;
+    if (href.charAt(0) === '#') {
+      scrollToFragment(href.substring(1));
+      return;
+    }
+    window.chrome.webview.postMessage({ type: 'link', href: href, newWindow: event.type === 'auxclick' || event.ctrlKey || event.shiftKey });
+  }
+  document.addEventListener('click', onLinkClick, true);
+  document.addEventListener('auxclick', onLinkClick, true);
+
+  // 本文の中の見出し・脚注へスクロールする。本文の id には接頭辞（user-content-）が付いているので、読み替える（M2-14。本文の外の要素には飛ばない）。
+  // 見つけてスクロールしたら true
+  function scrollToFragment(fragment) {
+    if (!fragment) {
+      window.scrollTo(0, 0);
+      return false;
+    }
+    const element = fragmentTarget(fragment);
+    if (element) {
+      element.scrollIntoView();
+      return true;
+    }
+    return false;
+  }
+
+  // リンクの # の後（符号化されたまま）が指す本文の要素（本文の id には user-content- が付く。04 §7.1）。なければ null
+  function fragmentTarget(fragment) {
+    let name = fragment;
+    try {
+      name = decodeURIComponent(fragment);
+    } catch (e) {
+      // 符号化の崩れたものは、そのまま探す
+    }
+    if (!name) return null;
+    const prefix = 'user-content-';
+    const element = document.getElementById(name.indexOf(prefix) === 0 ? name : prefix + name);
+    return element && content.contains(element) ? element : null;
+  }
+
+  // マウスのサイドボタン（戻る 3・進む 4）。ページの履歴の移動を止め、ホストの戻る・進むに回す（WebView2 の上では、ホストの WM_APPCOMMAND に来ない。M2-04）
+  document.addEventListener('mousedown', function (event) {
+    if (event.button === 3 || event.button === 4) event.preventDefault();
+  }, true);
+  document.addEventListener('mouseup', function (event) {
+    if (event.button !== 3 && event.button !== 4) return;
+    event.preventDefault();
+    window.chrome.webview.postMessage({ type: 'navigate', direction: event.button === 3 ? 'back' : 'forward' });
+  }, true);
+
+  // Ctrl + ホイール（タッチパッドのピンチも Ctrl 付きのホイールで来る）。WebView2 自身の拡大は止めてあるので、向きをホストへ送り、倍率はホストが
+  // 決める（M2-45）。ホイールの 1 目盛り（100 px）で 1 段階。ピンチの小さな動きは足し合わせ、半目盛りを超えたら 1 段階にする（続けて来ても段階を飛ばさない）
+  let zoomDelta = 0;
+  let zoomIdle = 0;
+  document.addEventListener('wheel', function (event) {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    const scale = event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? 800 : 1;
+    zoomDelta += event.deltaY * scale;
+    clearTimeout(zoomIdle);
+    zoomIdle = setTimeout(function () { zoomDelta = 0; }, 300);
+    if (Math.abs(zoomDelta) < 50) return;
+    window.chrome.webview.postMessage({ type: 'zoom', direction: zoomDelta < 0 ? 'in' : 'out' });
+    zoomDelta = 0;
+  }, { capture: true, passive: false });
+
+  // ==== 数式（KaTeX） ====
+  // 数式（KaTeX。M2-22）。class="math" の span（文中）・div（別行）の文字を読み、区切り（\(…\)・\[…\]）を外して描く。要素には katex.render の
+  // 結果だけを入れる（innerHTML で読み書きしない。生の HTML で書いた class="math" の要素もサニタイズを通るため。M2-11）。\href などの外へつながる
+  // コマンドは使わせない（trust: false）。書き間違いは、例外にせずに赤い文字で出す（throwOnError: false）。極端な大きさ・展開は区切る
+  const MathOptions = { throwOnError: false, trust: false, strict: 'ignore', maxSize: 50, maxExpand: 1000 };
+  // 数式の多い本文は、見えている所とその上下の数式だけを描き、残りは近づいたときに描く（M3-00o。数式 2,000 個ほどの文書で、すべてを先に描くと、
+  // KaTeX の変換と出力の配置で 2〜3 秒かかり、本文が出るのを待たせるため）。描く前の数式は文字を透明にしておく（TeX の文字を見せない）。
+  // 見出しの中の数式は、目次の文字に使うので先に描く。数が少ない本文は、今までどおりすべて先に描く
+  const EagerMathLimit = 50;
+  const LazyMathMargin = '150% 0px';
+  let mathObserver = null;
+  function renderMath(root, lazy) {
+    if (!mathRenderer) return;
+    const elements = root.querySelectorAll('span.math, div.math');
+    if (!lazy || elements.length <= EagerMathLimit || typeof IntersectionObserver !== 'function') {
+      for (let i = 0; i < elements.length; i++) renderMathElement(elements[i]);
+      return;
+    }
+    const observer = new IntersectionObserver(function (entries) {
+      // 本文を替えた後に届いた、前の本文の知らせは使わない
+      if (observer !== mathObserver) return;
+      for (let i = 0; i < entries.length; i++) {
+        const target = entries[i].target;
+        // 同じ数式の知らせが続けて届いても、2 回は描かない（描いた後の文字を TeX として描き直さない）
+        if (!entries[i].isIntersecting || !target.classList.contains('math-pending')) continue;
+        observer.unobserve(target);
+        renderMathElement(target);
+      }
+    }, { rootMargin: LazyMathMargin });
+    mathObserver = observer;
+    for (let i = 0; i < elements.length; i++) {
+      const element = elements[i];
+      if (element.closest('h1, h2, h3, h4, h5, h6')) {
+        renderMathElement(element);
+        continue;
+      }
+      element.classList.add('math-pending');
+      observer.observe(element);
+    }
+  }
+
+  // 近づいたときに描く数式の見張りをやめる（本文を替えるとき）
+  function stopLazyMath() {
+    if (mathObserver) {
+      mathObserver.disconnect();
+      mathObserver = null;
+    }
+  }
+
+  function renderMathElement(element) {
+    element.classList.remove('math-pending');
+    const display = element.tagName === 'DIV';
+    const source = stripMathDelimiters(element.textContent);
+    try {
+      mathRenderer.render(source, element, Object.assign({ displayMode: display }, MathOptions));
+    } catch (e) {
+      // 描けない数式は、そのまま出す
+    }
+  }
+
+  function stripMathDelimiters(text) {
+    const source = text.trim();
+    if (source.length >= 4) {
+      const open = source.substring(0, 2);
+      const close = source.substring(source.length - 2);
+      if ((open === '\\(' && close === '\\)') || (open === '\\[' && close === '\\]')) return source.substring(2, source.length - 2);
+    }
+    return source;
+  }
+
+  // ==== 図（Mermaid） ====
+  // 図（Mermaid。M2-23）。約 5.8MB あるので、図のある本文を出すときに初めて読み込む（script 要素を足す。アプリの資産なので CSP の script-src で
+  // 許している）。描くのは class="mermaid" の pre・div で、文字は textContent で読む（生の HTML で書いた要素もサニタイズを通るので）。
+  // securityLevel: 'strict'（図の中の HTML のタグ・リンクのスクリプトを使わせない。図のリンク自体は残るので、クリックはページが横取りして本文のリンクの規則に回す）のまま描き、結果の SVG（Mermaid が DOMPurify で
+  // 整えたもの）を入れる。書き間違いの図は、元の文字のまま出す。配色は prefers-color-scheme に合わせる
+  const MermaidScript = 'lib/mermaid/mermaid.min.js';
+  const darkScheme = window.matchMedia('(prefers-color-scheme: dark)');
+  let mermaidLoading = null;
+  // 箱のラベルの折り返す幅（px。02 §7.5。M4-116。07 §1 の 446）。Mermaid 12 の既定の 120（11 は 200）では、日本語は細かく折り返したり、1 文字だけ
+  // 次の行に送られたりしやすい。12 は図の種類ごとに持つので、持っている 4 つすべてに渡す。図のフロントマター（config）・%%{init}%% で指定した幅が勝つ
+  const DiagramWrappingWidth = 300;
+  // 図のラベルの幅の誤差を吸収する（04 §7。M4-116。07 §1 の 361）。Mermaid（11・12）は、ラベルに折り返す幅を max-width として付けて幅を測り、測った幅が
+  // 折り返す幅と厳密に等しいときだけ折り返しに切り替える。表示の倍率（表示スケール × ズーム）が 1 でないと、測った幅が 200.00003 などになって
+  // 折り返さず、1 行のまま箱で切れる。図を描いている間だけ、foreignObject の直下の要素の幅が max-width との差 LabelWidthTolerance 未満なら、
+  // max-width ちょうどにして返す（max-width で抑えた幅は max-width を超えないので、1 行で収まる文字の幅を直しても、折り返しの箱に 1 行で入るだけ）
+  const LabelWidthTolerance = 0.5;
+  let drawingDiagrams = 0;
+  let labelMeasureInstalled = false;
+
+  function installLabelMeasure() {
+    if (labelMeasureInstalled) return;
+    labelMeasureInstalled = true;
+    const measure = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      const rect = measure.call(this);
+      if (drawingDiagrams === 0) return rect;
+      const parent = this.parentNode;
+      if (!parent || parent.localName !== 'foreignObject' || parent.namespaceURI !== 'http://www.w3.org/2000/svg') return rect;
+      const maxWidth = this.style.maxWidth;
+      if (!/^\d+(\.\d+)?px$/.test(maxWidth)) return rect;
+      const limit = parseFloat(maxWidth);
+      if (Math.abs(rect.width - limit) >= LabelWidthTolerance) return rect;
+      return new DOMRect(rect.x, rect.y, limit, rect.height);
+    };
+  }
+
+  // 図を 1 つ描く（描いている間だけ、ラベルの幅の誤差を吸収する）
+  async function renderDiagram(api, id, source) {
+    installLabelMeasure();
+    drawingDiagrams++;
+    try {
+      return await api.render(id, source);
+    } finally {
+      drawingDiagrams--;
+    }
+  }
+
+  function diagramKey(source) {
+    return (darkScheme.matches ? 'dark' : 'default') + '\n' + source;
+  }
+
+  function rememberDiagram(key, svg) {
+    const list = state.shownDiagrams.get(key);
+    if (list) list.push(svg); else state.shownDiagrams.set(key, [svg]);
+  }
+
+  // 前の本文で描いた同じ図があれば、その SVG を入れる（本文を出した直後に呼ぶ。入れた図は、後の描画で描かない）
+  function reuseDiagrams(root) {
+    if (state.reusableDiagrams.size === 0) return;
+    const elements = root.querySelectorAll('pre.mermaid, div.mermaid');
+    for (let i = 0; i < elements.length; i++) {
+      const element = elements[i];
+      const source = element.textContent;
+      const key = diagramKey(source);
+      const list = state.reusableDiagrams.get(key);
+      if (!list || list.length === 0) continue;
+      const svg = list.shift();
+      element.dataset.mermaidSource = source;
+      element.dataset.mermaidReused = '1';
+      element.innerHTML = svg;
+      element.classList.add('mermaid-diagram');
+      rememberDiagram(key, svg);
+    }
+  }
+
+  function loadMermaid() {
+    if (state.mermaidApi) return Promise.resolve(state.mermaidApi);
+    if (!mermaidLoading) {
+      mermaidLoading = new Promise(function (resolve, reject) {
+        const script = document.createElement('script');
+        script.src = MermaidScript;
+        script.onload = function () {
+          // 読み込んだ直後に受け取っておく（名前付きのグローバルには、後から頼らない。本文の要素の id には user-content- が付き、name 属性は
+          // サニタイズで落ちるので、この時点の mermaid が本文の要素に差し替えられることはない。04 §7.1）
+          state.mermaidApi = (typeof mermaid === 'object' && mermaid) ? mermaid : null;
+          if (state.mermaidApi) resolve(state.mermaidApi); else reject(new Error('Mermaid がない'));
+        };
+        script.onerror = function () { reject(new Error('Mermaid を読み込めない')); };
+        document.head.appendChild(script);
+      });
+      // 読み込めなかったときは、次の図のある本文で読み直す
+      mermaidLoading.catch(function () { mermaidLoading = null; });
+    }
+    return mermaidLoading;
+  }
+
+  // onDrawn は、図を描き終えたときに描いた数で呼ぶ（打ち切った・図がない・読み込めなかったときは呼ばない）。finished は、図の描画が終わったとき
+  // （描き終えた・打ち切った・図がない・読み込めなかった）に必ず呼ぶ（PDF 出力の準備が待つ。M4-42）
+  function renderDiagrams(root, onDrawn, finished) {
+    const done = typeof finished === 'function' ? finished : function () { };
+    // 前の本文の SVG を使った図（reuseDiagrams）は描かない
+    const elements = Array.prototype.filter.call(root.querySelectorAll('pre.mermaid, div.mermaid'), function (element) {
+      return element.dataset.mermaidReused !== '1';
+    });
+    if (elements.length === 0) {
+      done();
+      return;
+    }
+    // 描き直し（配色の変更）でも元の文字を使えるように、描く前に覚えておく
+    for (let i = 0; i < elements.length; i++) elements[i].dataset.mermaidSource = elements[i].textContent;
+    const generation = state.renderGeneration;
+    loadMermaid().then(function (api) {
+      if (generation === state.renderGeneration) return drawDiagrams(api, elements, generation);
+      return -1;
+    }).then(function (drawn) {
+      if (drawn >= 0 && onDrawn) onDrawn(drawn);
+    }).catch(function () {
+      // 図は元の文字のまま出す
+    }).then(done, done);
+  }
+
+  // 図の描き方（本文の図と、図の編集の図で同じもの。配色は今の配色）。見た目（look）と並べ方（layout）は渡さず、Mermaid 12 の既定（図の種類ごとの
+  // neo・classic と ELK）に任せる（02 §7.5。07 §1 の 445）
+  function initializeMermaid(api) {
+    // 図の種類ごとに別のオブジェクトにする（Mermaid が設定に書き足しても、ほかの種類に移らないように）
+    api.initialize({
+      startOnLoad: false,
+      securityLevel: 'strict',
+      suppressErrorRendering: true,
+      theme: darkScheme.matches ? 'dark' : 'default',
+      fontFamily: '"Segoe UI", "Yu Gothic UI", Meiryo, sans-serif',
+      flowchart: { wrappingWidth: DiagramWrappingWidth },
+      state: { wrappingWidth: DiagramWrappingWidth },
+      usecase: { wrappingWidth: DiagramWrappingWidth },
+      agentflow: { wrappingWidth: DiagramWrappingWidth }
+    });
+  }
+
+  // 描いた図の数を返す（打ち切ったときは -1）
+  async function drawDiagrams(api, elements, generation) {
+    let drawn = 0;
+    initializeMermaid(api);
+    for (let i = 0; i < elements.length; i++) {
+      const element = elements[i];
+      const source = element.dataset.mermaidSource;
+      if (typeof source !== 'string') continue;
+      const id = 'mermaid-diagram-' + (++state.diagramCount);
+      try {
+        // 書き間違いの図は描かない（元の文字のまま）
+        if (!(await api.parse(source, { suppressErrors: true }))) continue;
+        const key = diagramKey(source);
+        const result = await renderDiagram(api, id, source);
+        if (generation !== state.renderGeneration) return -1;
+        element.innerHTML = result.svg;
+        element.classList.add('mermaid-diagram');
+        rememberDiagram(key, result.svg);
+        drawn++;
+      } catch (e) {
+        // 描けない図は、そのまま出す
+      } finally {
+        // 描くときに Mermaid が body に作る一時の要素が残っていたら消す
+        const leftover = document.getElementById('d' + id);
+        if (leftover) leftover.remove();
+      }
+      if (generation !== state.renderGeneration) return -1;
+    }
+    return drawn;
+  }
+
+  // ==== Markdown 以外の表示（ファイル情報・テキスト・画像・フォルダ） ====
   // ファイル情報（02 §6.1。M2-30）。大きいアイコン・名前・種類・大きさ・更新日時・場所と、添える文、「開く」ボタン。すべて DOM で作り、文字は textContent で
   // 入れる。アイコンは PNG の data: URL の形のときだけ出す。「開く」はホストへ送り、何を開くかはホストが決める
   const IconPattern = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
@@ -482,7 +663,7 @@
   function renderImage(message, started) {
     const sequence = message.sequence;
     const numbered = typeof sequence === 'number';
-    const generation = renderGeneration;
+    const generation = state.renderGeneration;
     const baseInfo = typeof message.info === 'string' ? message.info : '';
     const info = document.createElement('div');
     info.className = 'image-info';
@@ -492,7 +673,7 @@
     frame.className = 'image-frame';
     content.appendChild(frame);
     const failed = function () {
-      if (generation !== renderGeneration) return;
+      if (generation !== state.renderGeneration) return;
       frame.textContent = '';
       const note = document.createElement('p');
       note.className = 'image-error';
@@ -508,7 +689,7 @@
     const image = document.createElement('img');
     image.alt = '';
     image.addEventListener('load', function () {
-      if (generation !== renderGeneration) return;
+      if (generation !== state.renderGeneration) return;
       if (image.naturalWidth > 0 && image.naturalHeight > 0) {
         if (message.pixelSize === true) {
           info.textContent = (baseInfo ? baseInfo + '・' : '') + image.naturalWidth.toLocaleString('en-US') + ' × ' + image.naturalHeight.toLocaleString('en-US') + ' ピクセル';
@@ -578,10 +759,6 @@
     }
   }
 
-  function escapeHtml(text) {
-    return text.replace(/[&<>]/g, function (c) { return c === '&' ? '&amp;' : (c === '<' ? '&lt;' : '&gt;'); });
-  }
-
   // highlight.js の結果（エスケープした文字と、色の span〔<span class="…">・</span>〕だけ）を行に分ける。行をまたぐ span（複数行のコメント・文字列）は、
   // 行の終わりで閉じ、次の行の始めで開き直す
   const HighlightToken = /<span[^>]*>|<\/span>|\n/g;
@@ -611,68 +788,7 @@
     return lines;
   }
 
-  // 描いた後の次のフレーム（requestAnimationFrame の後の setTimeout）で callback を 1 回だけ呼ぶ。ページが見えないとき（最小化など）はフレームが
-  // 来ないので、100 ms で呼ぶ（図を描き始められるように）
-  function afterNextPaint(callback) {
-    let done = false;
-    function run() {
-      if (done) return;
-      done = true;
-      callback();
-    }
-    window.requestAnimationFrame(function () { setTimeout(run, 0); });
-    setTimeout(run, 100);
-  }
-
-  // コードのコピーボタン（02 §7.4。M2-27）。本文のコードブロック（pre > code）ごとに右上に置く（図・フロントマターには付けない）。押すとコードの文字を
-  // クリップボードへ書く（ページの中の操作。ホストは通さない）。ボタンは DOM で作り、本文の HTML には混ぜない
-  const CopyLabel = 'コピー';
-  function addCopyButtons(root) {
-    const blocks = root.querySelectorAll('pre > code');
-    for (let i = 0; i < blocks.length; i++) {
-      const pre = blocks[i].parentElement;
-      if (pre.classList.contains('mermaid') || pre.closest('details.front-matter')) continue;
-      // コードブロックは横にスクロールするので、ボタンは pre の外（包む入れ物の右上）に置く
-      const wrapper = document.createElement('div');
-      wrapper.className = 'code-block';
-      pre.parentNode.insertBefore(wrapper, pre);
-      wrapper.appendChild(pre);
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'code-copy';
-      button.textContent = CopyLabel;
-      button.setAttribute('aria-label', 'コードをコピー');
-      button.addEventListener('click', onCopyClick);
-      wrapper.appendChild(button);
-    }
-  }
-
-  function onCopyClick(event) {
-    const button = event.currentTarget;
-    const code = button.parentElement ? button.parentElement.querySelector('pre > code') : null;
-    if (!code) return;
-    const done = function (text) {
-      button.textContent = text;
-      // 続けて押したときは、最後に押してから 1.5 秒で戻す
-      clearTimeout(button.resetTimer);
-      button.resetTimer = setTimeout(function () { button.textContent = CopyLabel; }, 1500);
-    };
-    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
-      done('コピーできません');
-      return;
-    }
-    navigator.clipboard.writeText(code.textContent).then(function () { done('コピーしました'); }, function () { done('コピーできません'); });
-  }
-
-  function languageOf(element) {
-    const prefix = 'language-';
-    for (let i = 0; i < element.classList.length; i++) {
-      const name = element.classList[i];
-      if (name.indexOf(prefix) === 0 && name.length > prefix.length) return name.substring(prefix.length);
-    }
-    return null;
-  }
-
+  // ==== 目次の今の位置・ページ内検索 ====
   // 目次の今の位置（02 §7.2。M2-42）。ビューワ（コンパクト表示でないページ）で、本文の見出し（h1〜h4。目次と同じ）のうち、上端が画面の上の方より上にある
   // 最後のものを今の見出しとし、変わったときだけホストへ送る（本文の番号を添える）。スクロールのたびに 1 フレームに 1 回だけ、二分探索で決める
   // （見出しの多い文書でも重くしない）。いちばん下までスクロールしたときは、画面に入っている最後の見出しにする（スクロールできない短い文書は除く）。
@@ -731,10 +847,6 @@
 
   // ページ内検索（M2-47）。照合はホストが行う（名前検索と同じ正規化。02 §7.4）。ページは本文の文字（数式・図・ボタンを除き、ブロックの境目に改行を
   // 入れたもの）を返し、ホストが返した範囲を mark で囲んで強調する。WebView2 の検索の機能は使わない
-  let findSequence = null;
-  let findSegments = [];
-  let findHits = [];
-  let findCurrent = -1;
   // 数式（描く前の TeX の文字も。M3-00o）・図・ボタンなどの中は探さない
   const FindSkip = '.math, .katex, .mermaid, svg, button, script, style';
   const FindBlocks = 'p, li, h1, h2, h3, h4, h5, h6, pre, td, th, blockquote, dt, dd, summary, div, table, tr, details';
@@ -773,15 +885,15 @@
       parts.push(node.data);
       length += node.data.length;
     }
-    findSegments = segments;
+    state.findSegments = segments;
     return parts.join('');
   }
 
   function clearFindMarks() {
-    if (findHits.length === 0) return;
+    if (state.findHits.length === 0) return;
     const parents = new Set();
-    for (let i = 0; i < findHits.length; i++) {
-      const marks = findHits[i];
+    for (let i = 0; i < state.findHits.length; i++) {
+      const marks = state.findHits[i];
       for (let j = 0; j < marks.length; j++) {
         const mark = marks[j];
         const parent = mark.parentNode;
@@ -793,18 +905,18 @@
     }
     // 分けた文字のノードを元どおりにつなぐ（文字は変わらないので、次に集める文字の位置も変わらない）
     parents.forEach(function (parent) { parent.normalize(); });
-    findHits = [];
-    findCurrent = -1;
+    state.findHits = [];
+    state.findCurrent = -1;
   }
 
   // offset より前で始まる最後の文字のノードの番号
   function lastSegmentBefore(offset) {
     let low = 0;
-    let high = findSegments.length - 1;
+    let high = state.findSegments.length - 1;
     let found = -1;
     while (low <= high) {
       const middle = (low + high) >> 1;
-      if (findSegments[middle].start < offset) {
+      if (state.findSegments[middle].start < offset) {
         found = middle;
         low = middle + 1;
       } else {
@@ -828,7 +940,7 @@
       const start = range[0];
       const end = start + range[1];
       for (let j = lastSegmentBefore(end); j >= 0; j--) {
-        const segment = findSegments[j];
+        const segment = state.findSegments[j];
         const segmentEnd = segment.start + segment.length;
         if (segmentEnd <= start) break;
         const localStart = Math.max(start, segment.start) - segment.start;
@@ -844,18 +956,18 @@
         marks.unshift(mark);
       }
     }
-    findHits = hits;
+    state.findHits = hits;
     setFindCurrent(index, scroll);
   }
 
   // 今の一致を替える。閉じた details の中なら開く。scroll なら、そこへスクロールする
   function setFindCurrent(index, scroll) {
-    if (findCurrent >= 0 && findHits[findCurrent]) {
-      findHits[findCurrent].forEach(function (mark) { mark.classList.remove('find-current'); });
+    if (state.findCurrent >= 0 && state.findHits[state.findCurrent]) {
+      state.findHits[state.findCurrent].forEach(function (mark) { mark.classList.remove('find-current'); });
     }
-    findCurrent = (typeof index === 'number' && index >= 0 && index < findHits.length) ? index : -1;
-    if (findCurrent < 0) return;
-    const marks = findHits[findCurrent];
+    state.findCurrent = (typeof index === 'number' && index >= 0 && index < state.findHits.length) ? index : -1;
+    if (state.findCurrent < 0) return;
+    const marks = state.findHits[state.findCurrent];
     if (marks.length === 0) return;
     marks.forEach(function (mark) { mark.classList.add('find-current'); });
     for (let element = marks[0].parentElement; element && element !== content; element = element.parentElement) {
@@ -867,6 +979,7 @@
     }
   }
 
+  // ==== PDF 出力の準備 ====
   // PDF 出力の準備（PDF 出力の印刷元だけ。02 §7.6・04 §7.3。M4-42）。図を描き終え、画像を読み込み終えるのを待ってから、描いていない数式をすべて描き、
   // 折りたたみを開く／戻す、画像・図を包む／戻す（画像のページ送りをしないとき）、アプリの中だけで意味を持つリンクを外し、題を替えて、次のフレームで
   // printready（ホストが付けた番号）を返す。新しい準備・新しい本文が来たら、前の準備は返さない（ホストは最後の番号だけを待ち、本文を送り直したときは
@@ -876,18 +989,18 @@
   let printGeneration = 0;
   async function preparePrint(message) {
     const generation = ++printGeneration;
-    const contentGeneration = renderGeneration;
+    const contentGeneration = state.renderGeneration;
     // 図は全体で 30 秒まで待つ（過ぎたら、描けた分で作る）。画像はすべて並べて待ち、全体で 10 秒まで
-    await Promise.race([diagramsDone.catch(function () { }), delay(PrintDiagramTimeout)]);
+    await Promise.race([state.diagramsDone.catch(function () { }), delay(PrintDiagramTimeout)]);
     await waitForImages(content, PrintImageTimeout).catch(function () { });
-    if (generation !== printGeneration || contentGeneration !== renderGeneration) return;
+    if (generation !== printGeneration || contentGeneration !== state.renderGeneration) return;
     printStep(renderPendingMath);
     printStep(function () { setDetailsOpen(message.expandDetails === true); });
     printStep(function () { setImageSplit(message.splitImages === true); });
     printStep(removeAppLinks);
     if (typeof message.title === 'string' && message.title) document.title = message.title;
     afterNextPaint(function () {
-      if (generation !== printGeneration || contentGeneration !== renderGeneration) return;
+      if (generation !== printGeneration || contentGeneration !== state.renderGeneration) return;
       window.chrome.webview.postMessage({ type: 'printready', id: message.id });
     });
   }
@@ -914,10 +1027,6 @@
     }
     if (waits.length === 0) return Promise.resolve();
     return Promise.race([Promise.all(waits), delay(timeout)]);
-  }
-
-  function delay(milliseconds) {
-    return new Promise(function (resolve) { setTimeout(resolve, milliseconds); });
   }
 
   // 近づいたときに描く数式（M3-00o）の残りを、すべて描く
@@ -1045,10 +1154,8 @@
     }
   }
 
+  // ==== 簡易編集: ラン（文字の直し） ====
   // ---- 簡易編集（02 §7.7、04 §7.4。M4-52） ----
-  // 編集モードの目印（本文のメッセージの edit。null なら閲覧モード）。目印の合う data-run の span だけを、それぞれ編集の入れ物（contenteditable）にする
-  // （カーソルと選択はランの外へ出ない。生の HTML に書いた data-run は目印が合わないので直せない）
-  let editToken = null;
   // ランのフォーカスごとの番号（同じ番号の続けての打鍵を、ホストが元に戻すの 1 組にまとめる）
   let editGroup = 0;
   // ランの文字の長さの上限（ホストが受ける上限と同じ。EditSession.MaxRunText）。超える打鍵・貼り付けは止める
@@ -1066,9 +1173,9 @@
 
   // 目印の付いた属性（data-run・data-block）の番号。目印が今のものでなければ -1
   function editIndex(element, attribute) {
-    if (!editToken || !element || typeof element.getAttribute !== 'function') return -1;
+    if (!state.editToken || !element || typeof element.getAttribute !== 'function') return -1;
     const value = element.getAttribute(attribute) || '';
-    const prefix = editToken + ':';
+    const prefix = state.editToken + ':';
     if (value.indexOf(prefix) !== 0) return -1;
     const number = Number(value.substring(prefix.length));
     return Number.isInteger(number) && number >= 0 ? number : -1;
@@ -1076,7 +1183,7 @@
 
   // node を含む、直せるラン（ページが contenteditable にしたもの）。なければ null
   function editRunOf(node) {
-    if (!editToken || !node) return null;
+    if (!state.editToken || !node) return null;
     const element = node.nodeType === 1 ? node : node.parentElement;
     if (!element || typeof element.closest !== 'function') return null;
     const run = element.closest('[data-run]');
@@ -1085,20 +1192,20 @@
 
   // 目印の番号のラン（目印が今のものでなければ null）
   function findEditRun(token, index) {
-    if (!editToken || token !== editToken || !Number.isInteger(index) || index < 0) return null;
-    return content.querySelector('[data-run="' + editToken + ':' + index + '"]');
+    if (!state.editToken || token !== state.editToken || !Number.isInteger(index) || index < 0) return null;
+    return content.querySelector('[data-run="' + state.editToken + ':' + index + '"]');
   }
 
   // 編集モードの描画にする（token が 8 桁の 16 進でなければ閲覧モード）
   function setupEditing(token) {
-    editToken = (typeof token === 'string' && /^[0-9a-f]{8}$/.test(token)) ? token : null;
+    state.editToken = (typeof token === 'string' && /^[0-9a-f]{8}$/.test(token)) ? token : null;
     // 本文を差し替えたので、入力欄（ソースの編集・足す入力欄）と行の強調はもうない（M4-53・M4-124・M4-125）
-    sourceEditor = null;
-    insertEditor = null;
+    state.sourceEditor = null;
+    state.insertEditor = null;
     clearEditLine();
-    document.documentElement.classList.toggle('editing', editToken !== null);
-    if (!editToken) return;
-    const prefix = editToken + ':';
+    document.documentElement.classList.toggle('editing', state.editToken !== null);
+    if (!state.editToken) return;
+    const prefix = state.editToken + ':';
     const runs = content.querySelectorAll('[data-run]');
     for (let i = 0; i < runs.length; i++) {
       const run = runs[i];
@@ -1112,8 +1219,8 @@
 
   // ランを直せるか（ソースの編集の入力欄を出している間は、ほかのランを直せないようにする。入力欄と、ランの文字の編集が同時に起きないように）
   function setRunsEditable(editable) {
-    if (!editToken) return;
-    const prefix = editToken + ':';
+    if (!state.editToken) return;
+    const prefix = state.editToken + ':';
     const runs = content.querySelectorAll('[data-run]');
     for (let i = 0; i < runs.length; i++) {
       if ((runs[i].getAttribute('data-run') || '').indexOf(prefix) !== 0) continue;
@@ -1124,7 +1231,7 @@
   }
 
   function postEditRun(run) {
-    window.chrome.webview.postMessage({ type: 'editrun', token: editToken, run: editIndex(run, 'data-run'), text: runText(run), group: editGroup });
+    window.chrome.webview.postMessage({ type: 'editrun', token: state.editToken, run: editIndex(run, 'data-run'), text: runText(run), group: editGroup });
   }
 
   // ---- 表のセルの中の改行（02 §7.7、04 §7.4。M4-229） ----
@@ -1199,8 +1306,8 @@
 
   // 直しているものをホストへ知らせる（kind: run・source・none。run があれば、そのランの番号とフォーカスの番号）
   function postEditState(kind, run) {
-    if (!editToken) return;
-    const message = { type: 'editstate', kind: kind, token: editToken };
+    if (!state.editToken) return;
+    const message = { type: 'editstate', kind: kind, token: state.editToken };
     if (run) {
       message.run = editIndex(run, 'data-run');
       message.group = editGroup;
@@ -1305,10 +1412,10 @@
 
   // Ctrl+K は、選んだ文字をリンクにする（リンクの中なら、リンク先を直す）。ホストがダイアログを出す。入力欄を出している間と、IME の変換中は扱わない
   document.addEventListener('keydown', function (event) {
-    if (!editToken || sourceEditor || insertEditor || event.isComposing || event.keyCode === 229) return;
+    if (!state.editToken || state.sourceEditor || state.insertEditor || event.isComposing || event.keyCode === 229) return;
     if (!event.ctrlKey || event.shiftKey || event.altKey || event.metaKey || (event.key !== 'k' && event.key !== 'K')) return;
     event.preventDefault();
-    const message = { type: 'editlink', token: editToken };
+    const message = { type: 'editlink', token: state.editToken };
     addLinkTarget(message);
     window.chrome.webview.postMessage(message);
   });
@@ -1326,12 +1433,12 @@
   });
   // ドラッグ・ドロップでは直さない
   content.addEventListener('dragover', function (event) {
-    if (!editToken) return;
+    if (!state.editToken) return;
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
   });
   content.addEventListener('drop', function (event) {
-    if (editToken) event.preventDefault();
+    if (state.editToken) event.preventDefault();
   });
 
   // ランの文字が上限（MaxEditRunText）を超えていたら、上限までに切り詰めて、ホストへ知らせる（M4-367。打つ前に止められなかった分。切り詰めたら true）
@@ -1368,10 +1475,47 @@
     selection.addRange(range);
   }
 
-  // ---- 簡易編集: 右クリック・ソースの編集・同期・検索の後のカーソル（02 §7.7、04 §7.4。M4-53） ----
-  // ソースの編集の入力欄（出していなければ null。box・area・block・index）
-  let sourceEditor = null;
+  // ラン（run）の見えている文字の offset の位置に、文字のカーソルを置く
+  function placeCaret(run, offset) {
+    run.focus();
+    const walker = document.createTreeWalker(run, NodeFilter.SHOW_TEXT);
+    let remaining = offset;
+    let node = walker.nextNode();
+    const range = document.createRange();
+    range.selectNodeContents(run);
+    range.collapse(false);
+    while (node) {
+      if (remaining <= node.nodeValue.length) {
+        range.setStart(node, remaining);
+        range.collapse(true);
+        break;
+      }
+      remaining -= node.nodeValue.length;
+      node = walker.nextNode();
+    }
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
 
+  // ページ内検索の今の一致がランの中なら、強調を消してから、その一致の始めに文字のカーソルを置く（検索のバーを閉じたとき。02 §7.7）
+  function caretToFindHit() {
+    const marks = state.findCurrent >= 0 && state.findHits[state.findCurrent] ? state.findHits[state.findCurrent] : null;
+    const mark = marks && marks.length ? marks[0] : null;
+    const run = mark ? editRunOf(mark) : null;
+    if (!run) return;
+    const before = document.createRange();
+    before.selectNodeContents(run);
+    before.setEndBefore(mark);
+    const offset = before.toString().length;
+    clearFindMarks();
+    state.findHits = [];
+    state.findCurrent = -1;
+    placeCaret(run, offset);
+  }
+
+  // ==== 簡易編集: 右クリックメニュー ====
+  // ---- 簡易編集: 右クリック・ソースの編集・同期・検索の後のカーソル（02 §7.7、04 §7.4。M4-53） ----
   // element を含む、目印の合ういちばん内側のブロック（なければ null）
   function editBlockOf(element) {
     let node = element && element.nodeType === 1 ? element : (element ? element.parentElement : null);
@@ -1404,7 +1548,7 @@
   // 目印の段落と行（目印が今のものでなければ null）
   function editBreakOf(mark) {
     const value = mark.getAttribute('data-break') || '';
-    const prefix = editToken + ':';
+    const prefix = state.editToken + ':';
     if (value.indexOf(prefix) !== 0) return null;
     const parts = value.substring(prefix.length).split(':');
     if (parts.length !== 2) return null;
@@ -1416,8 +1560,8 @@
   // 文字の位置（node・offset）の行: 位置の前のいちばん近い目印の行。段落の終わりの目印より後ろ（次の目印が同じ段落のものでない）・目印がなければ null。
   // 返すのは段落・行と、行の範囲（目印から次の目印まで。強調に使う）
   function editLineAt(node, offset) {
-    if (!editToken || !node || !content.contains(node)) return null;
-    const marks = content.querySelectorAll('span.edit-break[data-break^="' + editToken + ':"]');
+    if (!state.editToken || !node || !content.contains(node)) return null;
+    const marks = content.querySelectorAll('span.edit-break[data-break^="' + state.editToken + ':"]');
     if (marks.length === 0) return null;
     const point = document.createRange();
     try {
@@ -1463,9 +1607,9 @@
   // ふつうのメニューのまま。入力欄を出している間の、入力欄の外の右クリックは、メニューを出さずに入力欄へ戻す（先に確定か取り消しをしてもらう。
   // 入力欄のブロックの番号と、メニューの操作で変わる行がずれないように）
   document.addEventListener('contextmenu', function (event) {
-    if (!editToken || inEditor(event.target)) return;
+    if (!state.editToken || inEditor(event.target)) return;
     event.preventDefault();
-    if (sourceEditor || insertEditor) {
+    if (state.sourceEditor || state.insertEditor) {
       focusEditor();
       return;
     }
@@ -1495,7 +1639,7 @@
     // 位置は WebView2 の中の物理的な px にして送る（CSS の px に devicePixelRatio〔倍率と DPI〕を掛ける。WebView2 の描く倍率は、モニターを移った直後などに
     // フォームの DPI とずれることがあるので、ホストでは掛けない）
     const scale = window.devicePixelRatio || 1;
-    const message = { type: 'editmenu', token: editToken, keyboard: keyboard, x: x * scale, y: y * scale };
+    const message = { type: 'editmenu', token: state.editToken, keyboard: keyboard, x: x * scale, y: y * scale };
     if (block) message.block = editIndex(block, 'data-block');
     const cell = target && typeof target.closest === 'function' ? target.closest('td, th') : (target && target.parentElement ? target.parentElement.closest('td, th') : null);
     const table = cell ? cell.closest('table') : null;
@@ -1531,9 +1675,9 @@
     // ランの上なら、そのランと選んだ範囲（リンクの項目。M4-231）。キーでは文字のカーソルのラン、マウスは右クリックしたラン
     addLinkTarget(message, (keyboard ? activeRun : editRunOf(event.target)) || null);
     // メニューごとの番号。同じ番号の editmenuclose が届くまで、メニューを出している間とする（M4-239）
-    editMenuId++;
-    editMenuOpen = true;
-    message.id = editMenuId;
+    state.editMenuId++;
+    state.editMenuOpen = true;
+    message.id = state.editMenuId;
     window.chrome.webview.postMessage(message);
   });
 
@@ -1542,19 +1686,17 @@
   // 閉じる頼み（editmenudismiss）を送り、そのまま通す。メニューのキー（↑↓←→・Home・End・Enter・Esc・修飾キーなしの A〜Z）は、本文には効かせずに
   // ホストへ送る（editmenukey。ホストがメニューの窓へ送る）。Shift・Ctrl・Alt・Windows のキーだけでは何もしない。WebView2 がホストへ先に回すキー
   // （矢印・Esc など）は、ホストが同じ規則で扱い、ここへは来ない
-  let editMenuId = 0;
-  let editMenuOpen = false;
   const EditMenuKeys = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Enter', 'Escape']);
   const ModifierKeys = new Set(['Shift', 'Control', 'Alt', 'Meta', 'OS']);
   function dismissEditMenu() {
-    if (!editMenuOpen) return;
-    editMenuOpen = false;
-    window.chrome.webview.postMessage({ type: 'editmenudismiss', id: editMenuId });
+    if (!state.editMenuOpen) return;
+    state.editMenuOpen = false;
+    window.chrome.webview.postMessage({ type: 'editmenudismiss', id: state.editMenuId });
   }
   window.addEventListener('pointerdown', dismissEditMenu, true);
   window.addEventListener('wheel', dismissEditMenu, { capture: true, passive: true });
   window.addEventListener('keydown', function (event) {
-    if (!editMenuOpen || ModifierKeys.has(event.key)) return;
+    if (!state.editMenuOpen || ModifierKeys.has(event.key)) return;
     const menuKey = !event.isComposing && event.keyCode !== 229 && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey &&
       (EditMenuKeys.has(event.key) || (event.keyCode >= 65 && event.keyCode <= 90));
     if (!menuKey) {
@@ -1563,50 +1705,51 @@
     }
     event.preventDefault();
     event.stopImmediatePropagation();
-    window.chrome.webview.postMessage({ type: 'editmenukey', id: editMenuId, key: event.keyCode });
+    window.chrome.webview.postMessage({ type: 'editmenukey', id: state.editMenuId, key: event.keyCode });
   }, true);
 
   // 入力欄を出している間の Esc は、フォーカスが入力欄の外（本文の別の所）にあっても入力欄を取り消す（03 §5.2。入力欄の中の Esc は、入力欄で扱う）
   document.addEventListener('keydown', function (event) {
-    if ((!sourceEditor && !insertEditor) || event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
+    if ((!state.sourceEditor && !state.insertEditor) || event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
     if (inEditor(event.target)) return;
     event.preventDefault();
-    if (sourceEditor) closeSourceEditor(true); else escapeInsertEditor();
+    if (state.sourceEditor) closeSourceEditor(true); else escapeInsertEditor();
   });
 
   // 直せない所のダブルクリック（ホストがステータスバーに「ソースを編集」で直せることを出す）
   content.addEventListener('dblclick', function (event) {
-    if (!editToken || editRunOf(event.target) || inEditor(event.target)) return;
+    if (!state.editToken || editRunOf(event.target) || inEditor(event.target)) return;
     // 図のダブルクリックは図の編集を頼む（入力欄を出している間は頼まずに入力欄へ戻る。M4-128）
     const diagram = event.target && typeof event.target.closest === 'function' ? event.target.closest('pre.mermaid, div.mermaid') : null;
     const index = diagram && content.contains(diagram) ? editIndex(diagram, 'data-block') : -1;
     if (index >= 0) {
-      if (sourceEditor || insertEditor) {
+      if (state.sourceEditor || state.insertEditor) {
         focusEditor();
       } else {
-        window.chrome.webview.postMessage({ type: 'editdiagramopen', token: editToken, block: index });
+        window.chrome.webview.postMessage({ type: 'editdiagramopen', token: state.editToken, block: index });
       }
       return;
     }
     window.chrome.webview.postMessage({ type: 'editdenied' });
   });
 
+  // ==== 簡易編集: ソース・図の入力欄 ====
   // ソースの編集の入力欄を、ブロックの表示の代わりに出す（等幅の字。中身の行の数に合わせて高さを広げる）。insert（{ below }）なら Markdown を追加の
   // 空の入力欄で、ブロックは隠さずに、段落を足す所（index のブロックの前・後ろ。-1 は文書の最後）に出す（M4-127）
   function openSourceEditor(token, index, text, insert) {
-    if (!editToken || token !== editToken || !Number.isInteger(index) || index < (insert ? -1 : 0)) return;
+    if (!state.editToken || token !== state.editToken || !Number.isInteger(index) || index < (insert ? -1 : 0)) return;
     // ブロック（足す所）が見つからなければ、今の入力欄（あれば）も状態もそのままにする
     let block = null, place = null;
     if (insert) {
       place = blockInsertPlace(index, insert.below);
       if (!place) return;
     } else {
-      block = content.querySelector('[data-block="' + editToken + ':' + index + '"]');
+      block = content.querySelector('[data-block="' + state.editToken + ':' + index + '"]');
       if (!block) return;
     }
     // 入力欄を出している間は出さず、その入力欄へ戻る（ホストは頼む前に同期して確定させるので、操作が重なったときのほかは起きない。打った文字を黙って
     // 捨てない。足す入力欄と同じ）
-    if (insertEditor || sourceEditor) {
+    if (state.insertEditor || state.sourceEditor) {
       focusEditor();
       return;
     }
@@ -1635,7 +1778,7 @@
       block.parentNode.insertBefore(box, block);
       block.classList.add('edit-source-hidden');
     }
-    sourceEditor = { box: box, area: area, block: block, index: index, insert: insert ? { below: insert.below === true } : null };
+    state.sourceEditor = { box: box, area: area, block: block, index: index, insert: insert ? { below: insert.below === true } : null };
     const fit = function () {
       area.style.height = 'auto';
       area.style.height = (area.scrollHeight + 2) + 'px';
@@ -1662,13 +1805,13 @@
 
   // 入力欄の文字を確定してホストへ送る（ホストが置き換えて描き直す。変わらなければ描き直さないので、すぐ閉じる）
   function commitSourceEditor() {
-    if (!sourceEditor) return;
-    const editor = sourceEditor;
+    if (!state.sourceEditor) return;
+    const editor = state.sourceEditor;
     if (editor.diagram) {
       commitDiagramEditor(editor);
       return;
     }
-    const message = { type: 'editsourcecommit', token: editToken, block: editor.index, text: editor.area.value };
+    const message = { type: 'editsourcecommit', token: state.editToken, block: editor.index, text: editor.area.value };
     if (editor.insert) message.insert = editor.insert;
     window.chrome.webview.postMessage(message);
     closeSourceEditor(true);
@@ -1676,9 +1819,9 @@
 
   // 入力欄を閉じて、ブロックの表示を戻す（notify なら、直していないことをホストへ知らせる）
   function closeSourceEditor(notify) {
-    if (!sourceEditor) return;
-    const editor = sourceEditor;
-    sourceEditor = null;
+    if (!state.sourceEditor) return;
+    const editor = state.sourceEditor;
+    state.sourceEditor = null;
     if (editor.diagram) clearTimeout(editor.diagram.timer);
     if (editor.box.parentNode) editor.box.parentNode.removeChild(editor.box);
     if (editor.block) editor.block.classList.remove('edit-source-hidden');
@@ -1692,11 +1835,11 @@
   const DiagramEditDelay = 300;
 
   function openDiagramEditor(token, index, text) {
-    if (!editToken || token !== editToken || !Number.isInteger(index) || index < 0) return;
-    const block = content.querySelector('[data-block="' + editToken + ':' + index + '"]');
+    if (!state.editToken || token !== state.editToken || !Number.isInteger(index) || index < 0) return;
+    const block = content.querySelector('[data-block="' + state.editToken + ':' + index + '"]');
     if (!block || !block.classList.contains('mermaid')) return;
     // 入力欄を出している間は出さず、その入力欄へ戻る（ソースの編集と同じ）
-    if (insertEditor || sourceEditor) {
+    if (state.insertEditor || state.sourceEditor) {
       focusEditor();
       return;
     }
@@ -1736,7 +1879,7 @@
     // drawn*: 最後に描けた図（確定した中身のものなら、本文の描き直しで使い回す）
     const diagram = { view: view, error: error, timer: 0, drawing: false, pending: false, drawnSource: null, drawnSvg: null, drawnDark: false };
     const editor = { box: box, area: area, block: block, index: index, insert: null, diagram: diagram };
-    sourceEditor = editor;
+    state.sourceEditor = editor;
     const fit = function () {
       area.style.height = 'auto';
       area.style.height = (area.scrollHeight + 2) + 'px';
@@ -1746,7 +1889,7 @@
       // 最後の打鍵から 0.3 秒後に描き直す
       clearTimeout(diagram.timer);
       diagram.timer = setTimeout(function () {
-        if (sourceEditor === editor) drawDiagramEditor(editor);
+        if (state.sourceEditor === editor) drawDiagramEditor(editor);
       }, DiagramEditDelay);
     });
     area.addEventListener('keydown', function (event) {
@@ -1796,17 +1939,17 @@
         try {
           api = await loadMermaid();
         } catch (e) {
-          if (sourceEditor === editor) showDiagramError(diagram, '図を描く部品を読み込めません');
+          if (state.sourceEditor === editor) showDiagramError(diagram, '図を描く部品を読み込めません');
           return;
         }
-        if (sourceEditor !== editor) return;
+        if (state.sourceEditor !== editor) return;
         initializeMermaid(api);
         const dark = darkScheme.matches;
-        const id = 'mermaid-diagram-' + (++diagramCount);
+        const id = 'mermaid-diagram-' + (++state.diagramCount);
         try {
           await api.parse(source);
           const result = await renderDiagram(api, id, source);
-          if (sourceEditor !== editor) return;
+          if (state.sourceEditor !== editor) return;
           diagram.view.innerHTML = result.svg;
           diagram.view.classList.remove('edit-diagram-stale');
           diagram.error.textContent = '';
@@ -1815,14 +1958,14 @@
           diagram.drawnSvg = result.svg;
           diagram.drawnDark = dark;
         } catch (e) {
-          if (sourceEditor !== editor) return;
+          if (state.sourceEditor !== editor) return;
           showDiagramError(diagram, '図を描けません: ' + firstLine(e && e.message ? e.message : String(e)));
         } finally {
           // 描くときに Mermaid が body に作る一時の要素が残っていたら消す
           const leftover = document.getElementById('d' + id);
           if (leftover) leftover.remove();
         }
-      } while (diagram.pending && sourceEditor === editor);
+      } while (diagram.pending && state.sourceEditor === editor);
     } finally {
       diagram.drawing = false;
     }
@@ -1853,16 +1996,14 @@
       const lines = value.replace(/\r\n|\r/g, '\n').replace(/\n+$/, '').split('\n');
       rememberDiagram(diagramKey(lines.map(function (line) { return line + '\n'; }).join('')), diagram.drawnSvg);
     }
-    window.chrome.webview.postMessage({ type: 'editdiagramcommit', token: editToken, block: editor.index, text: value });
+    window.chrome.webview.postMessage({ type: 'editdiagramcommit', token: state.editToken, block: editor.index, text: value });
     closeSourceEditor(true);
   }
 
+  // ==== 簡易編集: 足す入力欄 ====
   // ---- 簡易編集: 段落・項目・段落の行・表の行を足す入力欄（02 §7.7 の「段落・行・項目を足す」、04 §7.4。M4-125・M4-126） ----
   // ホストの editinsert で、足す所に仮の要素（足すものと同じ見た目に点線の枠）を入れて打ってもらい、確定したら打った文字をまとめて editinsertcommit で
   // 送る（ホストが Markdown の記号に \ を付けて足し、描き直す）。打った文字はソースに書かないので、取り消すと何も残らない
-  // （出していなければ null。id・kind・block・parts〔本文に入れた要素。表は行〕・rows〔parts ごとの入力欄の並び。表はセル、ほかは 1 つ〕・
-  // inputs〔入力欄をすべて順に並べたもの〕・make〔次の入力欄を作る〕・hint〔空の間の案内〕）
-  let insertEditor = null;
   // 1 つの入力欄の文字・入力欄の数・合計の上限（ホストが受ける上限と同じ。PageEditMessages.MaxInsertText・MaxInsertInputs・MaxInsertTotal）
   const MaxInsertText = 1024 * 1024;
   const MaxInsertInputs = 1000;
@@ -1873,16 +2014,16 @@
   // node が、出している入力欄（ソースの編集・足す入力欄）の中か
   function inEditor(node) {
     if (!node) return false;
-    if (sourceEditor && sourceEditor.box.contains(node)) return true;
-    return insertEditor !== null && insertEditor.parts.some(function (part) { return part.contains(node); });
+    if (state.sourceEditor && state.sourceEditor.box.contains(node)) return true;
+    return state.insertEditor !== null && state.insertEditor.parts.some(function (part) { return part.contains(node); });
   }
 
   // 出している入力欄へフォーカスを戻す（入力欄の外の右クリック・Shift+F10）
   function focusEditor() {
-    if (sourceEditor) {
-      sourceEditor.area.focus();
-    } else if (insertEditor) {
-      const inputs = insertEditor.inputs;
+    if (state.sourceEditor) {
+      state.sourceEditor.area.focus();
+    } else if (state.insertEditor) {
+      const inputs = state.insertEditor.inputs;
       const current = inputs.indexOf(document.activeElement);
       placeCaretIn(inputs[current >= 0 ? current : inputs.length - 1], true);
     }
@@ -1906,7 +2047,7 @@
 
   // 入力欄の文字（表の行のセルは、<br> を改行にして読む。M4-229）
   function insertText(input) {
-    return insertEditor && insertEditor.kind === 'row' ? textWithBreaks(input) : input.textContent;
+    return state.insertEditor && state.insertEditor.kind === 'row' ? textWithBreaks(input) : input.textContent;
   }
 
   // 入力欄に文字も改行（表の行のセルの <br>）もないか
@@ -1917,7 +2058,7 @@
   // 打った文字の合計
   function insertTotal() {
     let total = 0;
-    for (let i = 0; i < insertEditor.inputs.length; i++) total += insertText(insertEditor.inputs[i]).length;
+    for (let i = 0; i < state.insertEditor.inputs.length; i++) total += insertText(state.insertEditor.inputs[i]).length;
     return total;
   }
 
@@ -1979,7 +2120,7 @@
     input.spellcheck = false;
     input.setAttribute('role', 'textbox');
     input.setAttribute('aria-label', '足す文字');
-    input.setAttribute('data-hint', insertEditor.hint);
+    input.setAttribute('data-hint', state.insertEditor.hint);
     input.addEventListener('keydown', onInsertKeyDown);
     input.addEventListener('beforeinput', function (event) {
       if (BlockedEditInputs.test(event.inputType)) {
@@ -2016,7 +2157,7 @@
 
   // 足す入力欄のキー（02 §7.7。IME の変換中のキー〔isComposing・keyCode 229〕は扱わない）
   function onInsertKeyDown(event) {
-    const editor = insertEditor;
+    const editor = state.insertEditor;
     if (!editor || event.isComposing || event.keyCode === 229) return;
     const input = event.currentTarget;
     // 入力欄（表は行）の番号と、その中のセルの番号
@@ -2076,7 +2217,7 @@
   // index の入力欄（表は行）の下に、次の入力欄を出す（上限を超えるなら出さずに知らせる）。出したら、index の入力欄に「Enter で次へ進んだ」印を
   // 付ける（Esc でも残す。07 §1 の 442）
   function addInsertInput(index) {
-    const editor = insertEditor;
+    const editor = state.insertEditor;
     if (editor.parts.length >= MaxInsertInputs) {
       postInsertLimit();
       return;
@@ -2095,7 +2236,7 @@
   // index の入力欄（表は行）を消して、前の入力欄（表は前の行の最後のセル）の終わりへ戻る。最後の入力欄を消したときは、戻った入力欄の
   // 「Enter で次へ進んだ」印を外す（Enter で出した入力欄を Backspace で消すと、Enter を押す前と同じく打ちかけに戻る）
   function removeInsertInput(index) {
-    const editor = insertEditor;
+    const editor = state.insertEditor;
     const part = editor.parts[index];
     if (part.parentNode) part.parentNode.removeChild(part);
     editor.advanced.delete(part);
@@ -2110,7 +2251,7 @@
   // 足す入力欄の Esc（02 §7.7。07 §1 の 442）: Enter で次へ進んだ入力欄（表は行）だけを確定して残し、ほかの入力欄（打ちかけ）は取り消す。進んだ
   // 入力欄がない・進んだ入力欄がどれも空なら、すべて取り消す
   function escapeInsertEditor() {
-    const editor = insertEditor;
+    const editor = state.insertEditor;
     if (!editor) return;
     const kept = [];
     for (let i = 0; i < editor.parts.length; i++) {
@@ -2140,7 +2281,7 @@
       }
       return { parent: content, before: null };
     }
-    let element = content.querySelector('[data-block="' + editToken + ':' + block + '"]');
+    let element = content.querySelector('[data-block="' + state.editToken + ':' + block + '"]');
     if (!element) return null;
     if (element.tagName === 'CODE' && element.parentElement && element.parentElement.tagName === 'PRE') element = element.parentElement;
     return { parent: element.parentNode, before: below ? element.nextSibling : element };
@@ -2149,7 +2290,7 @@
   // ホストの editinsert: 足す所に入力欄を出す。足す所が見つからない・ほかの入力欄を出しているときは何もしない（ホストは、入力欄を頼む前に同期して
   // 出している入力欄を確定しているので、ふつうは起きない）
   function openInsertEditor(message) {
-    if (!editToken || message.token !== editToken || sourceEditor || insertEditor) return;
+    if (!state.editToken || message.token !== state.editToken || state.sourceEditor || state.insertEditor) return;
     const id = message.id, kind = message.kind, block = message.block, below = message.below === true;
     if (!Number.isInteger(id) || id < 1 || !Number.isInteger(block) || block < -1) return;
     let parent = null, before = null, make = null;
@@ -2165,7 +2306,7 @@
     } else if (kind === 'item') {
       // 項目の <li> の前・後ろに、同じ形の <li>（空けたリストは <p> で包む。チェックボックスは押せないもの）
       if (block < 0) return;
-      const item = content.querySelector('li[data-block="' + editToken + ':' + block + '"]');
+      const item = content.querySelector('li[data-block="' + state.editToken + ':' + block + '"]');
       if (!item) return;
       const loose = item.firstElementChild !== null && item.firstElementChild.tagName === 'P';
       const task = message.task === true;
@@ -2191,7 +2332,7 @@
       // 段落の行の目印（data-break）の後ろ（上に）・次の行の目印の前（下に）。1 行目の上は、リストの印・チェックボックスの後ろに続けて出して改行する
       const line = message.line;
       if (block < 0 || !Number.isInteger(line) || line < 0) return;
-      const mark = content.querySelector('span.edit-break[data-break="' + editToken + ':' + block + ':' + (below ? line + 1 : line) + '"]');
+      const mark = content.querySelector('span.edit-break[data-break="' + state.editToken + ':' + block + ':' + (below ? line + 1 : line) + '"]');
       if (!mark) return;
       parent = mark.parentNode;
       before = below ? mark : mark.nextSibling;
@@ -2213,7 +2354,7 @@
       const row = message.row, columns = message.columns, aligns = message.aligns;
       if (block < 0 || !Number.isInteger(row) || row < 0 || !Number.isInteger(columns) || columns < 1 || columns > MaxInsertInputs ||
           !Array.isArray(aligns) || aligns.length !== columns || (row === 0 && !below)) return;
-      const table = content.querySelector('table[data-block="' + editToken + ':' + block + '"]');
+      const table = content.querySelector('table[data-block="' + state.editToken + ':' + block + '"]');
       if (!table || row >= table.rows.length) return;
       const target = table.rows[row];
       if (below && row === 0) {
@@ -2243,7 +2384,7 @@
     }
     const made = make(true);
     parent.insertBefore(made.part, before);
-    insertEditor = {
+    state.insertEditor = {
       id: id, kind: kind, block: block, parts: [made.part], rows: [made.cells], inputs: made.cells.slice(), make: make,
       hint: kind === 'row' ? InsertRowHint : InsertHint, advanced: new Set()
     };
@@ -2255,10 +2396,10 @@
 
   // 打った分をまとめて確定してホストへ送る（ホストが足して描き直す。空の入力欄は足さない）。indexes を渡したら、その番号の入力欄（表は行）だけを送る
   function commitInsertEditor(indexes) {
-    if (!insertEditor) return;
-    const editor = insertEditor;
+    if (!state.insertEditor) return;
+    const editor = state.insertEditor;
     const rows = indexes ? indexes.map(function (i) { return editor.rows[i]; }) : editor.rows;
-    const message = { type: 'editinsertcommit', token: editToken, id: editor.id, kind: editor.kind, block: editor.block };
+    const message = { type: 'editinsertcommit', token: state.editToken, id: editor.id, kind: editor.kind, block: editor.block };
     if (editor.kind === 'row') {
       message.rows = rows.map(function (cells) { return cells.map(textWithBreaks); });
     } else {
@@ -2270,9 +2411,9 @@
 
   // 足す入力欄を閉じて、入れた要素を除く（notify なら、直していないことをホストへ知らせる）
   function closeInsertEditor(notify) {
-    if (!insertEditor) return;
-    const editor = insertEditor;
-    insertEditor = null;
+    if (!state.insertEditor) return;
+    const editor = state.insertEditor;
+    state.insertEditor = null;
     for (let i = 0; i < editor.parts.length; i++) {
       if (editor.parts[i].parentNode) editor.parts[i].parentNode.removeChild(editor.parts[i]);
     }
@@ -2280,45 +2421,7 @@
     if (notify) postEditState('none', null);
   }
 
-  // ラン（run）の見えている文字の offset の位置に、文字のカーソルを置く
-  function placeCaret(run, offset) {
-    run.focus();
-    const walker = document.createTreeWalker(run, NodeFilter.SHOW_TEXT);
-    let remaining = offset;
-    let node = walker.nextNode();
-    const range = document.createRange();
-    range.selectNodeContents(run);
-    range.collapse(false);
-    while (node) {
-      if (remaining <= node.nodeValue.length) {
-        range.setStart(node, remaining);
-        range.collapse(true);
-        break;
-      }
-      remaining -= node.nodeValue.length;
-      node = walker.nextNode();
-    }
-    const selection = window.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
-  }
-
-  // ページ内検索の今の一致がランの中なら、強調を消してから、その一致の始めに文字のカーソルを置く（検索のバーを閉じたとき。02 §7.7）
-  function caretToFindHit() {
-    const marks = findCurrent >= 0 && findHits[findCurrent] ? findHits[findCurrent] : null;
-    const mark = marks && marks.length ? marks[0] : null;
-    const run = mark ? editRunOf(mark) : null;
-    if (!run) return;
-    const before = document.createRange();
-    before.selectNodeContents(run);
-    before.setEndBefore(mark);
-    const offset = before.toString().length;
-    clearFindMarks();
-    findHits = [];
-    findCurrent = -1;
-    placeCaret(run, offset);
-  }
-
+  // ==== ホストからのメッセージの振り分け・空打ち・準備ができた知らせ ====
   // ホストからのメッセージ（PostWebMessageAsJson。ホストからしか届かない）
   window.chrome.webview.addEventListener('message', function (event) {
     const message = event.data;
@@ -2345,20 +2448,20 @@
     }
     if (message.type === 'editsync') {
       // 入力欄を出していれば確定してから返す（ページからのメッセージは順に届くので、ホストはそれまでの editrun をすべて受け取っている）
-      if (sourceEditor) commitSourceEditor();
-      if (insertEditor) commitInsertEditor();
+      if (state.sourceEditor) commitSourceEditor();
+      if (state.insertEditor) commitInsertEditor();
       window.chrome.webview.postMessage({ type: 'editsynced', id: message.id });
       return;
     }
     if (message.type === 'editcaret') {
-      if (editToken) caretToFindHit();
+      if (state.editToken) caretToFindHit();
       return;
     }
     if (message.type === 'editmenuclose') {
       // 右クリックメニューを閉じた（今のメニューのものなら、行の強調を消し、メニューを出している間を終える。閉じた後にすぐ出し直したメニューの強調は、
       // 前のメニューの知らせでは消さない。M4-124・M4-239）
-      if (message.id === editMenuId) {
-        editMenuOpen = false;
+      if (message.id === state.editMenuId) {
+        state.editMenuOpen = false;
         clearEditLine();
       }
       return;
@@ -2372,22 +2475,22 @@
     }
     // 今見えている先頭の行（外部エディタで、表示中の位置の行で開く。M2-54）。Markdown の本文を出していなければ、番号なしで返す
     if (message.type === 'topline') {
-      const top = findSequence === null ? null : captureScroll();
-      window.chrome.webview.postMessage({ type: 'topline', sequence: findSequence, line: top ? top.line : 0 });
+      const top = state.findSequence === null ? null : captureScroll();
+      window.chrome.webview.postMessage({ type: 'topline', sequence: state.findSequence, line: top ? top.line : 0 });
       return;
     }
     // ページ内検索（M2-47）。本文は変えないので、描画は止めない。Markdown の本文を出していないとき（番号がない）は、文字を返さない
     if (message.type === 'findtext') {
-      window.chrome.webview.postMessage({ type: 'findtext', sequence: findSequence, text: findSequence === null ? '' : collectFindText() });
+      window.chrome.webview.postMessage({ type: 'findtext', sequence: state.findSequence, text: state.findSequence === null ? '' : collectFindText() });
       return;
     }
     if (message.type === 'find') {
-      if (findSequence === null || message.sequence !== findSequence || !Array.isArray(message.ranges)) return;
+      if (state.findSequence === null || message.sequence !== state.findSequence || !Array.isArray(message.ranges)) return;
       showFindHits(message.ranges, message.length, message.index, message.scroll === true);
       return;
     }
     if (message.type === 'findmove') {
-      if (findSequence === null || message.sequence !== findSequence) return;
+      if (state.findSequence === null || message.sequence !== state.findSequence) return;
       setFindCurrent(message.index, true);
       return;
     }
@@ -2433,25 +2536,25 @@
       return;
     }
     // 前の本文の図の描画（非同期）と、位置の保ち直しは、ここで打ち切る。目次の今の位置も、前の本文のものは送らない
-    renderGeneration++;
-    diagramsDone = Promise.resolve();
+    state.renderGeneration++;
+    state.diagramsDone = Promise.resolve();
     stopScrollKeeper();
     stopLazyMath();
     collectHeadings(null);
     // 本文を替えるので、ページ内検索の強調は捨てる（Markdown の本文なら、描いた後に番号を覚え直す）
-    findSequence = null;
-    findSegments = [];
-    findHits = [];
-    findCurrent = -1;
+    state.findSequence = null;
+    state.findSegments = [];
+    state.findHits = [];
+    state.findCurrent = -1;
     // 本文を替えるので、編集モードの描画をやめる（本文のメッセージに目印があれば、描いた後に編集モードにし直す）。直していたランがあれば、
     // 編集を終えたことを先に知らせる（差し替えでフォーカスが外れても、目印を外した後なので知らせが出ないため）。ソースの編集の入力欄も
     // 同じ（打ちかけの文字は捨てる。ホストは、自分の操作で描き直す前に editsync で確定させる）
     const activeRun = editRunOf(document.activeElement);
     if (activeRun) postEditState('none', activeRun);
-    else if (sourceEditor || insertEditor) postEditState('none', null);
+    else if (state.sourceEditor || state.insertEditor) postEditState('none', null);
     setupEditing(null);
     // Markdown の本文でないものを出すなら、覚えた図は捨てる（次の本文は別の文書の描き直しではない）
-    if (message.type !== 'render') shownDiagrams = new Map();
+    if (message.type !== 'render') state.shownDiagrams = new Map();
     switch (message.type) {
       case 'render': {
         // 本文はホストでサニタイズ済み（04 §7.1）
@@ -2460,14 +2563,14 @@
         const saved = (message.keepScroll === true && content.className === 'markdown-body') ? captureScroll() : null;
         // 簡易編集で行がずれたときは、目印の行をずらしてから戻す（M4-52）
         if (saved && saved.line > 0) saved.line = shiftedLine(saved.line, message.lineShift);
-        violationReports = 0;
+        state.violationReports = 0;
         // 同じ文書の描き直しなら、前に描いた図を使えるようにする（M4-57）
-        reusableDiagrams = saved ? shownDiagrams : new Map();
-        shownDiagrams = new Map();
+        state.reusableDiagrams = saved ? state.shownDiagrams : new Map();
+        state.shownDiagrams = new Map();
         content.className = 'markdown-body';
         content.innerHTML = String(message.html || '');
         reuseDiagrams(content);
-        reusableDiagrams = new Map();
+        state.reusableDiagrams = new Map();
         setupEditing(message.edit);
         highlightCode(content);
         addCopyButtons(content);
@@ -2477,10 +2580,10 @@
         const mathDone = performance.now();
         const sequence = message.sequence;
         const numbered = typeof sequence === 'number';
-        const generation = renderGeneration;
+        const generation = state.renderGeneration;
         rendered = true;
         collectHeadings(sequence);
-        findSequence = numbered ? sequence : null;
+        state.findSequence = numbered ? sequence : null;
         if (saved) {
           keepScrollWhileSettling(saved);
         } else if (typeof message.fragment === 'string' && message.fragment) {
@@ -2493,7 +2596,7 @@
         }
         // 図の描画が終わったら解く（PDF 出力の準備が待つ。M4-42）
         let diagramsFinished = null;
-        diagramsDone = new Promise(function (resolve) { diagramsFinished = resolve; });
+        state.diagramsDone = new Promise(function (resolve) { diagramsFinished = resolve; });
         // 本文を描いた後の次のフレームで、表示の時間をホストへ知らせ（01 §7.1。M2-19a）、それから図を描く（図は本文の表示を待たせない）
         afterNextPaint(function () {
           if (numbered) {
@@ -2501,8 +2604,8 @@
               type: 'painted', sequence: sequence, pageMs: performance.now() - started, bodyMs: bodyDone - started, mathMs: mathDone - bodyDone
             });
           }
-          if (generation === renderGeneration) scheduleHeadingReport();
-          if (generation !== renderGeneration) {
+          if (generation === state.renderGeneration) scheduleHeadingReport();
+          if (generation !== state.renderGeneration) {
             diagramsFinished();
             return;
           }
@@ -2517,7 +2620,7 @@
         const started = performance.now();
         const savedY = (message.keepScroll === true && content.className === 'text-view') ? window.scrollY : null;
         const savedX = savedY === null ? 0 : window.scrollX;
-        violationReports = 0;
+        state.violationReports = 0;
         content.className = 'text-view';
         content.textContent = '';
         renderText(message);
@@ -2534,7 +2637,7 @@
       }
       case 'image':
         // 画像（M2-33）。表示の時間は、画像を読み込んで描いた後に知らせる
-        violationReports = 0;
+        state.violationReports = 0;
         content.className = 'image-view';
         content.textContent = '';
         renderImage(message, performance.now());
@@ -2579,98 +2682,18 @@
     }
   });
 
-  // リンク（04 §7・§7.1。M2-26）。本文のリンクのクリック・中クリックを横取りして、ページは遷移しない。本文の中の見出し・脚注（#…）はここでスクロールし、
-  // それ以外はホストへ送る（ホストが規則で開く）。中クリック・Ctrl+クリック・Shift+クリックは「新しいウィンドウで」の印を付ける
-  function onLinkClick(event) {
-    if (event.type === 'auxclick' && event.button !== 1) return;
-    const target = event.target;
-    if (!target || typeof target.closest !== 'function') return;
-    // 図（SVG）のリンクも横取りする（SVG の a は xlink:href のこともあり、a[href] では当たらない。ページが遷移すると本文が失われる。M4-284）。
-    // 値は生のまま送り、ホストが文書を基準に解いて、本文のリンクと同じ規則にかける
-    const anchor = target.closest('a');
-    if (!anchor || !content.contains(anchor)) return;
-    let href = anchor.getAttribute('href');
-    if (href === null) href = anchor.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
-    if (href === null) return;
-    event.preventDefault();
-    // 編集モードでは、リンクは開かない（リンクの中の文字にカーソルを置けるように。閲覧モードに戻すと開ける。02 §7.7）
-    if (editToken) return;
-    if (href.charAt(0) === '#') {
-      scrollToFragment(href.substring(1));
-      return;
-    }
-    window.chrome.webview.postMessage({ type: 'link', href: href, newWindow: event.type === 'auxclick' || event.ctrlKey || event.shiftKey });
-  }
-  document.addEventListener('click', onLinkClick, true);
-  document.addEventListener('auxclick', onLinkClick, true);
-
-  // 本文の中の見出し・脚注へスクロールする。本文の id には接頭辞（user-content-）が付いているので、読み替える（M2-14。本文の外の要素には飛ばない）。
-  // 見つけてスクロールしたら true
-  function scrollToFragment(fragment) {
-    if (!fragment) {
-      window.scrollTo(0, 0);
-      return false;
-    }
-    const element = fragmentTarget(fragment);
-    if (element) {
-      element.scrollIntoView();
-      return true;
-    }
-    return false;
-  }
-
-  // リンクの # の後（符号化されたまま）が指す本文の要素（本文の id には user-content- が付く。04 §7.1）。なければ null
-  function fragmentTarget(fragment) {
-    let name = fragment;
-    try {
-      name = decodeURIComponent(fragment);
-    } catch (e) {
-      // 符号化の崩れたものは、そのまま探す
-    }
-    if (!name) return null;
-    const prefix = 'user-content-';
-    const element = document.getElementById(name.indexOf(prefix) === 0 ? name : prefix + name);
-    return element && content.contains(element) ? element : null;
-  }
-
-  // マウスのサイドボタン（戻る 3・進む 4）。ページの履歴の移動を止め、ホストの戻る・進むに回す（WebView2 の上では、ホストの WM_APPCOMMAND に来ない。M2-04）
-  document.addEventListener('mousedown', function (event) {
-    if (event.button === 3 || event.button === 4) event.preventDefault();
-  }, true);
-  document.addEventListener('mouseup', function (event) {
-    if (event.button !== 3 && event.button !== 4) return;
-    event.preventDefault();
-    window.chrome.webview.postMessage({ type: 'navigate', direction: event.button === 3 ? 'back' : 'forward' });
-  }, true);
-
-  // Ctrl + ホイール（タッチパッドのピンチも Ctrl 付きのホイールで来る）。WebView2 自身の拡大は止めてあるので、向きをホストへ送り、倍率はホストが
-  // 決める（M2-45）。ホイールの 1 目盛り（100 px）で 1 段階。ピンチの小さな動きは足し合わせ、半目盛りを超えたら 1 段階にする（続けて来ても段階を飛ばさない）
-  let zoomDelta = 0;
-  let zoomIdle = 0;
-  document.addEventListener('wheel', function (event) {
-    if (!event.ctrlKey) return;
-    event.preventDefault();
-    const scale = event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? 800 : 1;
-    zoomDelta += event.deltaY * scale;
-    clearTimeout(zoomIdle);
-    zoomIdle = setTimeout(function () { zoomDelta = 0; }, 300);
-    if (Math.abs(zoomDelta) < 50) return;
-    window.chrome.webview.postMessage({ type: 'zoom', direction: zoomDelta < 0 ? 'in' : 'out' });
-    zoomDelta = 0;
-  }, { capture: true, passive: false });
-
   // 配色（prefers-color-scheme。ホストが設定に合わせて決める。M2-20）が変わったら、図を描き直す（図の色は描くときに決まるため）
   darkScheme.addEventListener('change', function () {
     // 前の配色で描いた図は、もう使わない（描き直した図を覚え直す）
-    shownDiagrams = new Map();
+    state.shownDiagrams = new Map();
     // 図の編集を出していれば、入力欄の最新の文字で描き直す（M4-128）
-    if (sourceEditor && sourceEditor.diagram) drawDiagramEditor(sourceEditor);
-    if (!mermaidApi) return;
+    if (state.sourceEditor && state.sourceEditor.diagram) drawDiagramEditor(state.sourceEditor);
+    if (!state.mermaidApi) return;
     const elements = content.querySelectorAll('pre.mermaid, div.mermaid');
     if (elements.length === 0) return;
     // 描いている途中の図は打ち切って、新しい配色で描き直す
-    renderGeneration++;
-    drawDiagrams(mermaidApi, elements, renderGeneration).catch(function () { });
+    state.renderGeneration++;
+    drawDiagrams(state.mermaidApi, elements, state.renderGeneration).catch(function () { });
   });
 
   // 空打ち（M2-19a）。読み込んだ後のアイドルのときに、見本を見えない入れ物に描いて捨てる（最初の本文の表示で、レイアウト・字体の読み込み・
