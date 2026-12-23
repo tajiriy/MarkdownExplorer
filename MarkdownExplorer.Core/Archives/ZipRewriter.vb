@@ -276,7 +276,7 @@ Namespace Archives
                 handedOver = True
                 Install(temporary, zipPath, folder, zipName, attributes)
             Finally
-                If Not handedOver AndAlso temporary IsNot Nothing Then DeleteQuietly(temporary, "zip の一時ファイル")
+                If Not handedOver AndAlso temporary IsNot Nothing Then ZipTemporaryFiles.DeleteQuietly(_log, temporary, "zip の一時ファイル")
             End Try
         End Sub
 
@@ -323,7 +323,7 @@ Namespace Archives
                 Verify(destinationPath, items)
                 completed = True
             Finally
-                If created AndAlso Not completed Then DeleteQuietly(destinationPath, "zip の写しの書きかけ")
+                If created AndAlso Not completed Then ZipTemporaryFiles.DeleteQuietly(_log, destinationPath, "zip の写しの書きかけ")
             End Try
         End Sub
 
@@ -793,7 +793,7 @@ Namespace Archives
             ' 退避先は元の zip なので、隠し属性を持たない（本物の File.Replace で確かめた。B-ZP-04）。消せずに残ったときに、次の片付け（隠しのものだけを消す）の
             ' 対象から外れないよう、消す前に隠す
             HideQuietly(backup)
-            DeleteQuietly(backup, "書き直した zip の退避先")
+            ZipTemporaryFiles.DeleteQuietly(_log, backup, "書き直した zip の退避先")
         End Sub
 
         ''' <summary>ファイルに隠し属性を足す（できなくても、記録するだけ）。</summary>
@@ -815,7 +815,7 @@ Namespace Archives
         Private Sub Recover(temporary As String, zipPath As String, backup As String, attributes As FileAttributes)
             Dim zip As String = LongPath.ToExtended(zipPath)
             If File.Exists(zip) Then
-                DeleteQuietly(temporary, "zip の一時ファイル")
+                ZipTemporaryFiles.DeleteQuietly(_log, temporary, "zip の一時ファイル")
                 If File.Exists(LongPath.ToExtended(backup)) Then _log.Write(LogLevel.Warning, "置き換えに失敗した zip の退避先が残った（次に書き直すときに消す）: " & backup)
                 Return
             End If
@@ -823,7 +823,7 @@ Namespace Archives
                 If File.Exists(LongPath.ToExtended(backup)) Then
                     File.Move(LongPath.ToExtended(backup), zip)
                     _log.Write(LogLevel.Warning, "置き換えに失敗したので、元の zip を戻した: " & zipPath)
-                    DeleteQuietly(temporary, "zip の一時ファイル")
+                    ZipTemporaryFiles.DeleteQuietly(_log, temporary, "zip の一時ファイル")
                 ElseIf File.Exists(LongPath.ToExtended(temporary)) Then
                     File.Move(LongPath.ToExtended(temporary), zip)
                     _log.Write(LogLevel.Warning, "置き換えに失敗し、元の zip がないので、書き直した zip を zip の名前に移した: " & zipPath)
@@ -851,37 +851,7 @@ Namespace Archives
         ''' （書いている途中のものは開いたままなので、消せずに残る）。
         ''' </summary>
         Private Sub DeleteStaleFiles(folder As String, zipName As String)
-            Dim prefix As String = "." & ZipCreator.NameHead(zipName) & "."
-            Try
-                For Each candidate As String In Directory.EnumerateFiles(LongPath.ToExtended(folder), prefix & "*")
-                    Dim name As String = Path.GetFileName(candidate)
-                    If Not ZipCreator.IsTemporaryName(name, prefix) AndAlso Not ZipCreator.IsTemporaryName(name, prefix, BackupExtension) Then Continue For
-                    ' 1 つを確かめられなくても（ほかが同時に消したなど）、残りの候補は見る
-                    Try
-                        If (File.GetAttributes(candidate) And FileAttributes.Hidden) = 0 Then Continue For
-                    Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
-                        _log.Write(LogLevel.Warning, "前に残った zip の一時ファイル・退避先を確かめられなかった: " & LongPath.ToNormal(candidate), ex)
-                        Continue For
-                    End Try
-                    _log.Write(LogLevel.Info, "前に残った zip の一時ファイル・退避先を消す: " & LongPath.ToNormal(candidate))
-                    DeleteQuietly(LongPath.ToNormal(candidate), "前に残った zip の一時ファイル・退避先")
-                Next
-            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
-                _log.Write(LogLevel.Warning, "前に残った zip の一時ファイル・退避先を確かめられなかった: " & folder, ex)
-            End Try
-        End Sub
-
-        ''' <summary>ファイルを消す（消せなければ記録するだけ。消すのを妨げる読み取り専用だけを外す）。</summary>
-        Private Sub DeleteQuietly(filePath As String, what As String)
-            Try
-                Dim extended As String = LongPath.ToExtended(filePath)
-                If Not File.Exists(extended) Then Return
-                Dim attributes As FileAttributes = File.GetAttributes(extended)
-                If (attributes And FileAttributes.ReadOnly) <> 0 Then File.SetAttributes(extended, attributes And Not FileAttributes.ReadOnly)
-                File.Delete(extended)
-            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
-                _log.Write(LogLevel.Warning, what & "を消せなかった: " & filePath, ex)
-            End Try
+            ZipTemporaryFiles.DeleteStale(_log, folder, zipName, True, BackupExtension, "zip の一時ファイル・退避先")
         End Sub
 
         ''' <summary>stream の offset から count バイト（足りなければ <see cref="InvalidDataException"/>）。</summary>
