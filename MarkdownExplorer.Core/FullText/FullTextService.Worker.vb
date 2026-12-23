@@ -5,7 +5,7 @@ Imports MarkdownExplorer.Core.Logging
 
 Namespace FullText
 
-    ''' <summary>本文索引のサービスのうち、作業のスレッドの本体（待つ・当てる・突き合わせる・取り込むの順番）。</summary>
+    ' 本文索引のサービスのうち、作業のスレッドの本体（待つ・当てる・突き合わせる・取り込むの順番）。（FullTextService の一部。クラスの説明は FullTextService.vb に書く。部分クラスの XML コメントは 1 つだけ）
     Partial Public NotInheritable Class FullTextService
 
         Private Async Function RunAsync() As Task

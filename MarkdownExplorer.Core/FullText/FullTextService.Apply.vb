@@ -5,7 +5,7 @@ Imports MarkdownExplorer.Core.Logging
 
 Namespace FullText
 
-    ''' <summary>本文索引のサービスのうち、名前索引との突き合わせ・作り直し・変更の当て方。</summary>
+    ' 本文索引のサービスのうち、名前索引との突き合わせ・作り直し・変更の当て方。（FullTextService の一部。クラスの説明は FullTextService.vb に書く。部分クラスの XML コメントは 1 つだけ）
     Partial Public NotInheritable Class FullTextService
 
         ''' <summary>

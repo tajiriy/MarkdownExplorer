@@ -5,7 +5,7 @@ Imports MarkdownExplorer.Core.Logging
 
 Namespace FullText
 
-    ''' <summary>本文索引のサービスのうち、待ち行列の文書の取り込み。</summary>
+    ' 本文索引のサービスのうち、待ち行列の文書の取り込み。（FullTextService の一部。クラスの説明は FullTextService.vb に書く。部分クラスの XML コメントは 1 つだけ）
     Partial Public NotInheritable Class FullTextService
 
         ''' <summary>
