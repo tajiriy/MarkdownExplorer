@@ -364,6 +364,7 @@ Public Class ZipExtractorTests
             Dim first As Task(Of String) = Task.Run(Function() cache.GetFile(zip, info.Length, info.LastWriteTimeUtc, entry, CancellationToken.None))
             Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10)))
             Dim second As Task(Of String) = Task.Run(Function() cache.GetFile(zip, info.Length, info.LastWriteTimeUtc, entry, CancellationToken.None))
+            ' 否定の確認（まだ起きていないこと）: 取り出している間、後から来たものは終わらない
             Thread.Sleep(300)
             Assert.IsFalse(second.IsCompleted, "取り出している間は待つ")
             release.Set()
@@ -389,6 +390,7 @@ Public Class ZipExtractorTests
             Dim first As Task(Of String) = Task.Run(Function() cache.GetFile(zip, info.Length, info.LastWriteTimeUtc, entry, CancellationToken.None))
             Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10)))
             Dim second As Task(Of String) = Task.Run(Function() cache.GetFile(zip, info.Length, info.LastWriteTimeUtc, entry, source.Token))
+            ' 否定の確認（まだ起きていないこと）: 待っている状態にしてから取り消す（待ち始めの前に取り消しても、同じ結果になる）
             Thread.Sleep(200)
             source.Cancel()
             Dim canceled As AggregateException = Assert.ThrowsExactly(Of AggregateException)(Sub() second.Wait(TimeSpan.FromSeconds(10)))

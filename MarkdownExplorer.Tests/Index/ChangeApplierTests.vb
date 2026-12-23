@@ -1,5 +1,6 @@
 ﻿Imports System.IO
 Imports System.Threading
+Imports System.Threading.Tasks
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Rules
@@ -129,9 +130,11 @@ Public Class ChangeApplierTests
                 world.Watcher.RaiseChanged("C:\data\a.md")
                 world.Watcher.RaiseCreated("C:\data\new.md")
                 Dim applier As New ChangeApplier(world.Store, world.Tree, Nothing, TimeSpan.FromMilliseconds(200))
-                Dim watch As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
-                Dim result As ChangeApplyResult = applier.Apply(world.Batcher.ProcessPending())
-                Assert.IsTrue(watch.Elapsed < TimeSpan.FromSeconds(3), "止まった読み取りを待ち続けない: " & watch.Elapsed.ToString())
+                ' 止まった読み取りは 20 秒止まる。時間を測らず、10 秒以内に返ること（止まりを待っていれば返らない）で確かめる（T-09）
+                Dim pending As List(Of PendingChange) = world.Batcher.ProcessPending()
+                Dim running As Task(Of ChangeApplyResult) = Task.Run(Function() applier.Apply(pending))
+                Assert.IsTrue(running.Wait(TimeSpan.FromSeconds(10)), "止まった読み取りを待ち続けない")
+                Dim result As ChangeApplyResult = running.Result
                 Assert.AreEqual(2, result.Unreadable.Count, "同じボリュームのほかの変更も見送る")
                 Assert.AreEqual(2, result.Stalled.Count, "時間切れで見送った変更は、再スキャンで取り直すために知らせる（B-IX-05）")
                 Assert.IsFalse(reads.Contains("C:\data\new.md"), "止まったボリュームの項目は、このまとまりでは読みに行かない")
@@ -141,11 +144,14 @@ Public Class ChangeApplierTests
                 Dim following As ChangeApplyResult = applier.Apply(world.Batcher.ProcessPending())
                 Assert.AreEqual(1, following.Unreadable.Count)
                 Assert.IsFalse(reads.Contains("C:\data\new.md"))
-                ' 返ったら、また読む（止まっていた読み取りが返るのを少し待つ）
+                ' 返ったら、また読む（止まっていた読み取りが返るまで、読めるようになるのを条件で待つ。固定の待ちにしない。T-09）
                 gate.Set()
-                Thread.Sleep(300)
-                world.Watcher.RaiseCreated("C:\data\new.md")
-                Dim recovered As ChangeApplyResult = applier.Apply(world.Batcher.ProcessPending())
+                Dim recovered As ChangeApplyResult = Nothing
+                Assert.IsTrue(WaitFor.Until(Function()
+                                                world.Watcher.RaiseCreated("C:\data\new.md")
+                                                recovered = applier.Apply(world.Batcher.ProcessPending())
+                                                Return recovered.Unreadable.Count = 0
+                                            End Function), "止まっていた読み取りが返ったら、また読む")
                 Assert.AreEqual(0, recovered.Unreadable.Count)
                 Assert.AreEqual(0, recovered.Stalled.Count)
                 Assert.IsTrue(world.Find("C:\data\new.md") >= 0)

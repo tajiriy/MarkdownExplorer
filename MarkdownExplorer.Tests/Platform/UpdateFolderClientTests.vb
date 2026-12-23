@@ -368,11 +368,7 @@ Public Class UpdateFolderClientTests
     ' ---- 補助 ----
 
     Private Shared Sub WaitUntil(condition As Func(Of Boolean), message As String)
-        Dim watch As Stopwatch = Stopwatch.StartNew()
-        While Not condition()
-            If watch.Elapsed > TimeSpan.FromSeconds(5) Then Assert.Fail(message)
-            Thread.Sleep(50)
-        End While
+        If Not WaitFor.Until(condition, TimeSpan.FromSeconds(5)) Then Assert.Fail(message)
     End Sub
 
     ''' <summary>release.ps1 の形の zip（根のフォルダの中に本体の exe〔Core のアセンブリの写し〕と更新用の exe）を作る。</summary>

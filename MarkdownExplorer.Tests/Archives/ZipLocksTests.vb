@@ -26,6 +26,7 @@ Public Class ZipLocksTests
         Assert.IsTrue(locks.IsWriting("C:\w\a.zip"), "書き直しを待っている")
         first.Result.Dispose()
         first.Result.Dispose()
+        ' 否定の確認（まだ起きていないこと）
         Thread.Sleep(50)
         Assert.IsFalse(writer.IsCompleted, "2 回放しても 1 回分")
         second.Result.Dispose()

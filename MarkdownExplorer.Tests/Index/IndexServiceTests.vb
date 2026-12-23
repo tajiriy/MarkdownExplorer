@@ -214,6 +214,7 @@ Public Class IndexServiceTests
         Using fixture As New Fixture()
             Dim enumerations As Func(Of Integer) = fixture.CountEnumerations("C:\data", delay:=600)
             fixture.Restart()
+            ' 否定の確認（まだ起きていないこと）: 期限の確認が何回か回る間、同じルートを重ねてスキャンしない
             Thread.Sleep(300)
             Assert.IsTrue(fixture.Service.WaitForIdle(TimeSpan.FromSeconds(20)))
             Assert.AreEqual(1, enumerations(), "期限の確認は 50 ms ごとに起きるが、走っているルートは予約しない")
@@ -229,6 +230,8 @@ Public Class IndexServiceTests
             fixture.Tree.FailAt("C:\data\docs", 0, New InvalidOperationException("想定外の失敗"))
             Dim enumerations As Func(Of Integer) = fixture.CountEnumerations("C:\data")
             fixture.Restart()
+            Assert.IsTrue(WaitFor.Until(Function() enumerations() >= 1), "最初のスキャンが走った")
+            ' 否定の確認（まだ起きていないこと）: 失敗した後、期限の確認が何回か回る間、回し直さない
             Thread.Sleep(300)
             Assert.AreEqual(1, enumerations(), "失敗した後は、期限が来たままでも回し直さない")
 
@@ -279,9 +282,9 @@ Public Class IndexServiceTests
                     End Sub
                 Dim service As IndexService = fixture.StartOnly()
                 Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10)))
-                Dim watch As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
-                service.Dispose()
-                Assert.IsTrue(watch.Elapsed < TimeSpan.FromSeconds(5), "接続の確認（30 秒）を待たない")
+                ' 止まりは 30 秒続く。時間を測らず、15 秒以内に破棄が返ること（止まりを待てば返らない）で確かめる（T-09）
+                Dim disposing As Task = Task.Run(Sub() service.Dispose())
+                Assert.IsTrue(disposing.Wait(TimeSpan.FromSeconds(15)), "接続の確認（30 秒）を待たない")
                 Assert.IsNull(fixture.Factory.Find("C:\data"), "破棄した後に監視を残さない")
                 fixture.Service = Nothing
             Finally
@@ -713,7 +716,7 @@ Public Class IndexServiceTests
             fixture.Settings.Indexing.Roots.Add(IndexRoot.Create("C:\data\docs", RootKind.Folder))
             service.ApplySettings(fixture.Settings, rescanNow:=False)
             Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
-            ' 方針の期限の確かめ（50 ms ごと）を何回か回しても、スキャンしない
+            ' 方針の期限の確かめ（50 ms ごと）を何回か回しても、スキャンしない（否定の確認: まだ起きていないこと）
             Thread.Sleep(400)
             Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
             Assert.IsFalse(fixture.Has("C:\other\x.md"), "次の起動時なら、新しいルートはまだスキャンしない")

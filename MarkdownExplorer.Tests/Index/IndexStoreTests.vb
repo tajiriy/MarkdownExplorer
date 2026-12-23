@@ -182,6 +182,7 @@ Public Class IndexStoreTests
                 End Function)
             Assert.IsTrue(inLong.Wait(Timeout))
             Dim write As Task = store.Submit(Sub(index) index.Add(0, "late.md", EntryFlags.None, 0US, 0, 0))
+            ' 否定の確認（まだ起きていないこと）
             Await Task.Delay(200)
             Assert.IsFalse(write.IsCompleted, "長い読み取りの間、書き込みは進まない")
             ' 書き込みが待っていても、ふつうの読み取りはすぐ通る
@@ -245,6 +246,7 @@ Public Class IndexStoreTests
                 Assert.ThrowsExactly(Of OperationCanceledException)(Sub() store.Submit(Sub(index) index.Count.ToString(), cancel.Token), "満ちているので待ち、取り消された")
             End Using
             Dim waiting As Task = Task.Run(Function() store.Submit(Sub(index) index.Add(0, "late.md", EntryFlags.None, 0US, 0, 0)))
+            ' 否定の確認（まだ起きていないこと）
             Await Task.Delay(100)
             Assert.IsFalse(waiting.IsCompleted, "満ちている間は入れる側が待つ")
             gate.Set()
@@ -343,6 +345,7 @@ Public Class IndexStoreTests
         Next
         ' 読み取りの途中で破棄を始め、その後で読み取りを終わらせる
         Dim disposing As Task = Task.Run(Sub() store.Dispose())
+        ' 破棄が読み取りの終わりを待ち始めるための余裕（観測できる条件がない。待ちが短くても長くても表明は同じ結果になる）
         Await Task.Delay(50)
         release.Set()
         Assert.AreEqual(42, Await reader)

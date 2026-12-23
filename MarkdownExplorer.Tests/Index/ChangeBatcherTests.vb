@@ -384,6 +384,7 @@ Public Class ChangeBatcherTests
         End Using
         Dim before As Integer = Volatile.Read(calls)
         queue.Post(New FileChange(New FakeFileWatcher("C:\data", queue), FileChangeKind.Created, "C:\data\after.md"))
+        ' 否定の確認（まだ起きていないこと）: 破棄した後は、少し待っても渡さない
         Thread.Sleep(100)
         Assert.AreEqual(before, Volatile.Read(calls), "破棄した後は渡さない")
     End Sub

@@ -246,6 +246,7 @@ Public Class ReadGateTests
                 End Function
             Dim first As Task(Of GateResult(Of Integer)) = gate.RunLongAsync("D:\a.md", work, TimeSpan.FromSeconds(10))
             Dim second As Task(Of GateResult(Of Integer)) = gate.RunLongAsync("D:\b.md", work, TimeSpan.FromSeconds(10))
+            ' 否定の確認（まだ起きていないこと）: 解放するまで、2 つ目が読み始めない（読み始めていれば most が 2 になる）
             Thread.Sleep(200)
             release.Set()
             Assert.AreEqual(GateOutcome.Completed, first.GetAwaiter().GetResult().Outcome)
@@ -276,6 +277,7 @@ Public Class ReadGateTests
                         Interlocked.Increment(calls)
                         Return 2
                     End Function, TimeSpan.FromSeconds(10), turnCancellation:=secondTurn.Token)
+                ' 否定の確認（まだ起きていないこと）
                 Thread.Sleep(100)
                 Assert.IsFalse(second.IsCompleted, "前の長い読み込みの順番を待っている")
                 ' 待っているものを取り消すと、読まずに取り消しで終わる

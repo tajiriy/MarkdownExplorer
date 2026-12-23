@@ -63,6 +63,7 @@ Public Class PlaceGatingTests
             Dim probe As New LocationProbe(reader, reader, Nothing)
             Dim checks As List(Of Task(Of LocationProbeResult)) = Enumerable.Range(0, 30).Select(Function(i) probe.Start("\\nas\share\f" & i.ToString() & ".md")).ToList()
             Assert.IsTrue(SpinWait.SpinUntil(Function() reader.Reads >= 1, TimeSpan.FromSeconds(5)))
+            ' 否定の確認（まだ起きていないこと）: 止まっている間に、ほかの確かめが読みに行かない
             Thread.Sleep(200)
             Assert.AreEqual(1, reader.Reads, "止まっている間、読みに行くのは 1 本")
             Assert.AreEqual(1, reader.MaxActive)
@@ -91,17 +92,18 @@ Public Class PlaceGatingTests
     <TestMethod>
     Public Sub CancelDoesNotMarkPlaceStalledBeforeDeadline()
         Dim gate As New ReadGate(TimeSpan.FromSeconds(3))
-        Using cancel As New CancellationTokenSource()
+        Using cancel As New CancellationTokenSource(), started As New ManualResetEventSlim(False)
             Dim first As Task = Task.Run(Async Function()
                                              Try
                                                  Await gate.RunAsync("D:\a", Function()
+                                                                                 started.Set()
                                                                                  Thread.Sleep(600)
                                                                                  Return 1
                                                                              End Function, cancel.Token)
                                              Catch ex As OperationCanceledException
                                              End Try
                                          End Function)
-            Thread.Sleep(100)
+            Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10)), "読み込みが始まってから取り消す（固定の待ちにしない。T-09）")
             cancel.Cancel()
             first.Wait(TimeSpan.FromSeconds(5))
             Dim second As GateResult(Of Integer) = gate.RunAsync("D:\b", Function() 2).Result

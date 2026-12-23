@@ -278,14 +278,12 @@ Public Class FullTextIngesterTests
             Using service As New FullTextService(_database, store, Function() New FullTextTarget({".md"}, {1US}), Nothing, _entries, New ReadGate(TimeSpan.FromMilliseconds(150)),
                                                  placeRest:=TimeSpan.FromMilliseconds(100))
                 service.Ingests.AddRange({New FullTextIngestRequest(a, 1, 1), New FullTextIngestRequest(b, 1, 1)})
+                ' 否定の確認（まだ起きていないこと）: 止まった場所の文書は、休みの間に何回か回しても読めないまま待ち行列にいる
                 Thread.Sleep(600)
                 Assert.IsTrue(service.GetProgress().IsBusy, "捨てずに待ち行列へ戻している")
                 Assert.AreEqual(0L, Matches("後ろの本文"), "止まった場所の文書は、場所が戻るまで読めない")
                 _entries.Release.Set()
-                Dim deadline As DateTime = DateTime.UtcNow.AddSeconds(15)
-                While service.GetProgress().IsBusy AndAlso DateTime.UtcNow < deadline
-                    Thread.Sleep(50)
-                End While
+                WaitFor.Until(Function() Not service.GetProgress().IsBusy, TimeSpan.FromSeconds(15))
                 Assert.IsFalse(service.GetProgress().IsBusy, "応答が戻ったら取り込み終える")
                 Assert.AreEqual(1L, Matches("止まった場所の本文"))
                 Assert.AreEqual(1L, Matches("後ろの本文"))
@@ -334,19 +332,13 @@ Public Class FullTextIngesterTests
             Using service As New FullTextService(_database, store, Function() New FullTextTarget({".md"}, {1US}), Nothing, _entries, New ReadGate(TimeSpan.FromSeconds(5)),
                                                  reconcileDelay:=TimeSpan.FromMilliseconds(20), writeBackoff:=TimeSpan.FromMilliseconds(5))
                 service.Ingests.Add(New FullTextIngestRequest(a, info.Length, info.LastWriteTimeUtc.ToFileTimeUtc()))
-                Dim deadline As DateTime = DateTime.UtcNow.AddSeconds(15)
-                While Not service.GetProgress().Stopped AndAlso DateTime.UtcNow < deadline
-                    Thread.Sleep(20)
-                End While
+                WaitFor.Until(Function() service.GetProgress().Stopped, TimeSpan.FromSeconds(15))
                 Assert.IsTrue(service.GetProgress().Stopped)
                 Assert.AreEqual(FullTextService.MaxWriteFailures, service.WriteFailureCount)
                 ' 表を直して再開する（突き合わせの依頼が再開の合図）
                 _database.ResetTables()
                 service.RequestReconcile()
-                deadline = DateTime.UtcNow.AddSeconds(15)
-                While service.GetProgress().IsBusy AndAlso DateTime.UtcNow < deadline
-                    Thread.Sleep(20)
-                End While
+                WaitFor.Until(Function() Not service.GetProgress().IsBusy, TimeSpan.FromSeconds(15))
                 Assert.IsFalse(service.GetProgress().IsBusy, "再開して取り込み終える")
                 Assert.IsFalse(service.GetProgress().Stopped)
                 Assert.AreEqual(0, service.WriteFailureCount, "再開で失敗の回数が戻る")
@@ -368,10 +360,7 @@ Public Class FullTextIngesterTests
             Using service As New FullTextService(_database, store, Function() New FullTextTarget({".md"}, {1US}), Nothing, _entries, New ReadGate(TimeSpan.FromSeconds(5)),
                                                  writeBackoff:=TimeSpan.FromMilliseconds(5))
                 service.Ingests.Add(New FullTextIngestRequest(path, 1, 1))
-                Dim deadline As DateTime = DateTime.UtcNow.AddSeconds(15)
-                While Not service.GetProgress().Stopped AndAlso DateTime.UtcNow < deadline
-                    Thread.Sleep(20)
-                End While
+                WaitFor.Until(Function() service.GetProgress().Stopped, TimeSpan.FromSeconds(15))
                 Dim progress As FullTextProgress = service.GetProgress()
                 Assert.IsTrue(progress.Stopped, "続けて失敗したら止めて知らせる")
                 Assert.IsTrue(progress.IsBusy, "文書は待ち行列に残っている")
