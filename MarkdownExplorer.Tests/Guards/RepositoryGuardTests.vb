@@ -23,8 +23,12 @@ Public Class RepositoryGuardTests
             Assert.IsFalse(Regex.IsMatch(entry.Value, "<PlatformTarget>\s*x86\s*</PlatformTarget>", RegexOptions.IgnoreCase), entry.Key & " が x86")
             Assert.IsTrue(entry.Value.Contains("<Prefer32Bit>false</Prefer32Bit>"), entry.Key & " に Prefer32Bit の false がない")
         Next
-        ' 本体の vbproj は、構成ごと（Debug・Release）に書く（CLAUDE.md）
-        Assert.IsTrue(Regex.Matches(main, "<Prefer32Bit>false</Prefer32Bit>").Count >= 2, "本体は Debug・Release の両方に Prefer32Bit の false がいる")
+        ' 本体の vbproj は、構成ごと（Debug|AnyCPU・Release|AnyCPU）の PropertyGroup の中に書く（CLAUDE.md）
+        For Each configuration As String In {"Debug", "Release"}
+            Dim group As Match = Regex.Match(main, "<PropertyGroup\s[^>]*Condition=""[^""]*" & configuration & "\|AnyCPU[^""]*""[^>]*>(.*?)</PropertyGroup>", RegexOptions.Singleline)
+            Assert.IsTrue(group.Success, "本体の vbproj に " & configuration & "|AnyCPU の PropertyGroup がない")
+            Assert.IsTrue(group.Groups(1).Value.Contains("<Prefer32Bit>false</Prefer32Bit>"), "本体の " & configuration & "|AnyCPU の PropertyGroup に Prefer32Bit の false がない")
+        Next
     End Sub
 
     ''' <summary>
@@ -52,14 +56,18 @@ Public Class RepositoryGuardTests
                       "ApplicationEvents.vb の MyApplication に、Shared Sub New で Application.EnableVisualStyles() を呼ぶ処理がない")
     End Sub
 
-    ''' <summary>画面に出すフォームの <c>AutoScaleMode</c> は Dpi（Font だと、拡大率 150% で起動したときに配置が広がらない。CLAUDE.md）。常に非表示の HostForm だけは別。</summary>
+    ''' <summary>
+    ''' 画面に出すフォームの <c>AutoScaleMode</c> は Dpi（Font だと、拡大率 150% で起動したときに配置が広がらない。CLAUDE.md）。常に非表示の HostForm だけは別。
+    ''' フォーム（<c>Inherits System.Windows.Forms.Form</c>）は、<c>AutoScaleMode</c> の行を必ず持つ（書き忘れた新しいフォームを見逃さない）。ユーザーコントロールは、行があれば Dpi。
+    ''' </summary>
     <TestMethod>
     Public Sub FormsScaleByDpi()
         Dim root As String = RepositoryLocator.Root()
         Dim count As Integer = 0
         For Each path1 As String In SourceFiles(Path.Combine(root, "MarkdownExplorer"), "*.Designer.vb")
             Dim text As String = File.ReadAllText(path1)
-            If Not text.Contains("Me.AutoScaleMode") Then Continue For
+            Dim isForm As Boolean = Regex.IsMatch(text, "Inherits\s+System\.Windows\.Forms\.Form\b")
+            If Not isForm AndAlso Not text.Contains("Me.AutoScaleMode") Then Continue For
             If Path.GetFileName(path1) = "HostForm.Designer.vb" Then Continue For
             count += 1
             StringAssert.Contains(text, "Me.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Dpi", path1)
@@ -138,6 +146,41 @@ Public Class RepositoryGuardTests
             Next
         Next
         Assert.IsTrue(count > 100, "ソースが見つからない: " & count)
+        Assert.AreEqual(0, noBom.Count, "BOM がない: " & String.Join(", ", noBom))
+        Assert.AreEqual(0, mixed.Count, "改行が混ざっている: " & String.Join(", ", mixed))
+    End Sub
+
+    ''' <summary>4 つの vbproj（本体・Core・更新用の exe・テスト）は、Option Strict On・Option Explicit On・Option Infer Off（CLAUDE.md）。</summary>
+    <TestMethod>
+    Public Sub ProjectsUseStrictOptions()
+        Dim root As String = RepositoryLocator.Root()
+        For Each project As String In {"MarkdownExplorer\MarkdownExplorer.vbproj", "MarkdownExplorer.Core\MarkdownExplorer.Core.vbproj",
+                                       "MarkdownExplorer.Updater\MarkdownExplorer.Updater.vbproj", "MarkdownExplorer.Tests\MarkdownExplorer.Tests.vbproj"}
+            Dim text As String = File.ReadAllText(Path.Combine(root, project))
+            Assert.IsTrue(Regex.IsMatch(text, "<OptionStrict>\s*On\s*</OptionStrict>"), project & " に OptionStrict の On がない")
+            Assert.IsTrue(Regex.IsMatch(text, "<OptionExplicit>\s*On\s*</OptionExplicit>"), project & " に OptionExplicit の On がない")
+            Assert.IsTrue(Regex.IsMatch(text, "<OptionInfer>\s*Off\s*</OptionInfer>"), project & " に OptionInfer の Off がない")
+            Assert.IsFalse(Regex.IsMatch(text, "<Option(Strict|Explicit)>\s*Off\s*</Option(Strict|Explicit)>|<OptionInfer>\s*On\s*</OptionInfer>"), project & " に決まりと逆の Option の設定がある")
+        Next
+    End Sub
+
+    ''' <summary>リポジトリの <c>.ps1</c>（ルート・<c>tools</c>・<c>spikes</c> の下。bin・obj・.claude は見ない）は、BOM 付きの UTF-8 で、改行が CRLF と LF で混ざらない（CLAUDE.md。BOM がないと Windows PowerShell 5.1 が日本語を Shift-JIS で読む）。</summary>
+    <TestMethod>
+    Public Sub ScriptsHaveBomAndConsistentLineEndings()
+        Dim root As String = RepositoryLocator.Root()
+        Dim files As New List(Of String)(Directory.GetFiles(root, "*.ps1", SearchOption.TopDirectoryOnly))
+        For Each folder As String In {"tools", "spikes"}
+            files.AddRange(SourceFiles(Path.Combine(root, folder), "*.ps1"))
+        Next
+        Dim noBom As New List(Of String)
+        Dim mixed As New List(Of String)
+        For Each path1 As String In files
+            Dim bytes As Byte() = File.ReadAllBytes(path1)
+            If bytes.Length < 3 OrElse bytes(0) <> &HEF OrElse bytes(1) <> &HBB OrElse bytes(2) <> &HBF Then noBom.Add(path1.Substring(root.Length))
+            Dim text As String = Encoding.UTF8.GetString(bytes)
+            If Regex.Matches(text, "\r\n").Count > 0 AndAlso Regex.Matches(text, "(?<!\r)\n").Count > 0 Then mixed.Add(path1.Substring(root.Length))
+        Next
+        Assert.IsTrue(files.Count > 10, "スクリプトが見つからない: " & files.Count)
         Assert.AreEqual(0, noBom.Count, "BOM がない: " & String.Join(", ", noBom))
         Assert.AreEqual(0, mixed.Count, "改行が混ざっている: " & String.Join(", ", mixed))
     End Sub
