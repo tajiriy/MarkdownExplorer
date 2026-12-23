@@ -65,7 +65,14 @@ Public Class QuickOpenForm
         Icon = AppIcons.Application
     End Sub
 
+    ''' <summary>窓を最初から拡大率の違うモニターに作ったときの手当て（子のハンドルを作る前に、システムの DPI のモニターへ置く。M4-371）。</summary>
+    Private Sub QuickOpenForm_HandleCreated(sender As Object, e As EventArgs) Handles MyBase.HandleCreated
+        DpiHandles.MoveToSystemDpiMonitor(Me)
+    End Sub
+
     Private Sub QuickOpenForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        ' 隠した部品（開いていないページ・タブなど）にも、DPI の変化の知らせが届くように、ハンドルを作っておく（M4-371）
+        DpiHandles.EnsureCreated(Me)
         ' 一覧の列の幅は、WinForms が DPI にも画面のフォントで広げた配置にも合わせないので、ここで合わせる（04 §1）
         NameColumn.Width = UiFonts.LayoutUnits(Me, 200)
         LocationColumn.Width = UiFonts.LayoutUnits(Me, 330)

@@ -26,6 +26,16 @@ Public Class UpdateForm
         Icon = AppIcons.Application
     End Sub
 
+    ''' <summary>窓を最初から拡大率の違うモニターに作ったときの手当て（子のハンドルを作る前に、システムの DPI のモニターへ置く。M4-371）。</summary>
+    Private Sub UpdateForm_HandleCreated(sender As Object, e As EventArgs) Handles MyBase.HandleCreated
+        DpiHandles.MoveToSystemDpiMonitor(Me)
+    End Sub
+
+    ''' <summary>隠した部品（開いていないページ・タブなど）にも、DPI の変化の知らせが届くように、ハンドルを作っておく（M4-371）。</summary>
+    Private Sub UpdateForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        DpiHandles.EnsureCreated(Me)
+    End Sub
+
     ''' <summary>GitHub から更新するときに zip を写す配布フォルダ（なければ Nothing。確かめたときの値。02 §11.5）。</summary>
     Private _copyFolder As String
 

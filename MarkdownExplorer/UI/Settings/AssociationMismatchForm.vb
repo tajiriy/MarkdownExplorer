@@ -32,7 +32,14 @@ Public Class AssociationMismatchForm
         Icon = AppIcons.Application
     End Sub
 
+    ''' <summary>窓を最初から拡大率の違うモニターに作ったときの手当て（子のハンドルを作る前に、システムの DPI のモニターへ置く。M4-371）。</summary>
+    Private Sub AssociationMismatchForm_HandleCreated(sender As Object, e As EventArgs) Handles MyBase.HandleCreated
+        DpiHandles.MoveToSystemDpiMonitor(Me)
+    End Sub
+
     Private Sub AssociationMismatchForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        ' 隠した部品（開いていないページ・タブなど）にも、DPI の変化の知らせが届くように、ハンドルを作っておく（M4-371）
+        DpiHandles.EnsureCreated(Me)
         ' 確かめるわけの文（別の exe か、前の版のアイコンか）
         MessageLabel.Visible = Reason <> AssociationUpdate.OldIcon
         IconMessageLabel.Visible = Reason = AssociationUpdate.OldIcon

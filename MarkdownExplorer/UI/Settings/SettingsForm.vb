@@ -20,15 +20,26 @@ Public Class SettingsForm
     ''' <summary>確かめずに閉じてよい（OK で適用した後・キャンセル）。</summary>
     Private _closeWithoutAsking As Boolean
 
+    ''' <summary>ページの配置が今決まっている DPI（作ったときのシステムの DPI。DPI が変わったら、ページを今の DPI へ拡大・縮小して更新する）。</summary>
+    Private _pageDpi As Integer
+
     Public Sub New()
         InitializeComponent()
         ' 画面のフォント（02 §10、M4-12。配置が固定の画面なので、配置もフォントの比で広げる。子の Load より前に当てる）
         UiFonts.Apply(Me, scaleLayout:=True)
         ' アプリのアイコン（03 §4、M4-15）
         Icon = AppIcons.Application
+        _pageDpi = DeviceDpi
+    End Sub
+
+    ''' <summary>窓を最初から拡大率の違うモニターに作ったときの手当て（子のハンドルを作る前に、システムの DPI のモニターへ置く。M4-371）。</summary>
+    Private Sub SettingsForm_HandleCreated(sender As Object, e As EventArgs) Handles MyBase.HandleCreated
+        DpiHandles.MoveToSystemDpiMonitor(Me)
     End Sub
 
     Private Sub SettingsForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        ' まだ開いていないページ・タブにも、DPI の変化の知らせが届くように、ハンドルを作っておく（M4-371）
+        DpiHandles.EnsureCreated(Me)
         ' 索引の統計と設定の差し替えに使うので、名前索引の読み込みを遅らせていたら始める（04 §10、M2-57）
         AppServices.EnsureIndexStarted()
         ' 一覧の並び（デザイナの Items と同じ順）: 全般・索引・検索・クイックアクセス・プレビュー・ビューワ・外部アプリ・関連付け・ショートカット
@@ -78,11 +89,25 @@ Public Class SettingsForm
     End Sub
 
     ''' <summary>
-    ''' DPI が変わった（拡大率の違うモニターへ移った）。フォントは WinForms が拡大するので、その後でオーナー描画の行の高さを合わせ直す
-    ''' （このイベントは拡大の前に来る）。
+    ''' DPI が変わった（拡大率の違うモニターへ移った）。フォントは WinForms が拡大するので、その後でページの中身の配置（WinForms が拡大しない）と、
+    ''' オーナー描画の行の高さを合わせ直す（このイベントは拡大の前に来る）。
     ''' </summary>
     Private Sub SettingsForm_DpiChanged(sender As Object, e As DpiChangedEventArgs) Handles MyBase.DpiChanged
-        BeginInvoke(New MethodInvoker(Sub() If Not IsDisposed Then PageList.ItemHeight = PageList.Font.Height + LogicalToDeviceUnits(10)))
+        BeginInvoke(New MethodInvoker(Sub()
+                                           If IsDisposed Then Return
+                                           FitPagesToDpi()
+                                           PageList.ItemHeight = PageList.Font.Height + LogicalToDeviceUnits(10)
+                                       End Sub))
+    End Sub
+
+    ''' <summary>
+    ''' ページ（UserControl。自分で AutoScaleMode を持つ）の中身を、今の DPI に合わせて拡大・縮小する。WinForms の DPI の変化の処理は、自分で自動拡大を持つ入れ物の
+    ''' 中身を拡大しないので、ページの配置は作ったときの DPI のままになる（M4-371）。ページの大きさは Dock で決まるので、中身だけを替える。
+    ''' </summary>
+    Private Sub FitPagesToDpi()
+        If _pageDpi = DeviceDpi Then Return
+        DpiHandles.ScaleLayout(PageHost, _pageDpi, DeviceDpi)
+        _pageDpi = DeviceDpi
     End Sub
 
     ''' <summary>索引のページの「除外ルール」タブに、target を完全除外のルールとして入力した状態にする（右クリックの「索引から除外...」。M3-26b）。</summary>

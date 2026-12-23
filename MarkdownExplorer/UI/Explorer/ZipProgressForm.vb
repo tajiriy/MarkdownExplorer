@@ -32,6 +32,11 @@ Public Class ZipProgressForm
         Icon = AppIcons.Application
     End Sub
 
+    ''' <summary>窓を最初から拡大率の違うモニターに作ったときの手当て（子のハンドルを作る前に、システムの DPI のモニターへ置く。M4-371）。</summary>
+    Private Sub ZipProgressForm_HandleCreated(sender As Object, e As EventArgs) Handles MyBase.HandleCreated
+        DpiHandles.MoveToSystemDpiMonitor(Me)
+    End Sub
+
     ''' <summary>operation は 1 行目に出す処理の名前（「zip を作っています（docs.zip）」など）。</summary>
     Friend Sub New(operation As String)
         Me.New()
@@ -81,6 +86,8 @@ Public Class ZipProgressForm
 
     ''' <summary>持ち主の中央に出す（自動の拡大の後の大きさで決める。画面の外に出さない）。</summary>
     Private Sub ZipProgressForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        ' 隠した部品（開いていないページ・タブなど）にも、DPI の変化の知らせが届くように、ハンドルを作っておく（M4-371）
+        DpiHandles.EnsureCreated(Me)
         If Owner Is Nothing Then Return
         Dim area As Rectangle = If(Owner.WindowState = FormWindowState.Normal, Owner.Bounds, Owner.RestoreBounds)
         If Owner.WindowState = FormWindowState.Maximized Then area = Screen.FromControl(Owner).WorkingArea

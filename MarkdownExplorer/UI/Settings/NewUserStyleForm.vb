@@ -45,6 +45,16 @@ Public Class NewUserStyleForm
         UpdateState()
     End Sub
 
+    ''' <summary>窓を最初から拡大率の違うモニターに作ったときの手当て（子のハンドルを作る前に、システムの DPI のモニターへ置く。M4-371）。</summary>
+    Private Sub NewUserStyleForm_HandleCreated(sender As Object, e As EventArgs) Handles MyBase.HandleCreated
+        DpiHandles.MoveToSystemDpiMonitor(Me)
+    End Sub
+
+    ''' <summary>隠した部品（開いていないページ・タブなど）にも、DPI の変化の知らせが届くように、ハンドルを作っておく（M4-371）。</summary>
+    Private Sub NewUserStyleForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        DpiHandles.EnsureCreated(Me)
+    End Sub
+
     ''' <summary>選んでいる、もとにするもの（ドロップダウンの項目の順。1 番目がひな形、2 番目が見本「くっきり」）。</summary>
     Private ReadOnly Property SelectedBase As UserStyleBase
         Get

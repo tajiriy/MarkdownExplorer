@@ -102,6 +102,11 @@ Public Class StyleEditorForm
         _unhandled = read.Sheet.Unhandled
     End Sub
 
+    ''' <summary>窓を最初から拡大率の違うモニターに作ったときの手当て（子のハンドルを作る前に、システムの DPI のモニターへ置く。M4-371）。</summary>
+    Private Sub StyleEditorForm_HandleCreated(sender As Object, e As EventArgs) Handles MyBase.HandleCreated
+        DpiHandles.MoveToSystemDpiMonitor(Me)
+    End Sub
+
     ''' <summary>開いたウィンドウ（真ん中に出す基準。開く前に設定する。なければ画面の真ん中）。</summary>
     Friend Property Opener As Form
 
@@ -178,6 +183,8 @@ Public Class StyleEditorForm
     End Function
 
     Private Sub StyleEditorForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        ' 隠した部品（開いていないページ・タブなど）にも、DPI の変化の知らせが届くように、ハンドルを作っておく（M4-371）
+        DpiHandles.EnsureCreated(Me)
         ShowTitle()
         PlaceOverOpener()
         ' 分割の位置は、WinForms が DPI に合わせないので合わせる（CLAUDE.md の「WinForms」）
