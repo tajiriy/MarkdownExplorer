@@ -1,4 +1,5 @@
 ﻿Imports MarkdownExplorer.Core.Index
+Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Core.Settings
 Imports Microsoft.VisualStudio.TestTools.UnitTesting
@@ -137,6 +138,24 @@ Public Class RootCandidateCheckTests
         Finally
             release.Set()
         End Try
+    End Sub
+
+    Private Shared Function ThrowingClassify(path As String) As RootKind?
+        Throw New InvalidOperationException("テスト")
+    End Function
+
+    ''' <summary>確かめる途中で想定外の例外が出たら、CheckFailed にして、ログに 1 件残す。</summary>
+    <TestMethod>
+    Public Sub UnexpectedExceptionInImportedCheckIsLogged()
+        Dim log As New MemoryLog()
+        Dim results As List(Of RootCandidateResult) = RootCandidateCheck.CheckImportedAsync(New List(Of String) From {"D:\a"},
+            AddressOf ThrowingClassify, Function(p) True, TimeSpan.FromSeconds(20), log).Result
+        Assert.AreEqual(1, results.Count)
+        Assert.AreEqual(RootCandidateProblem.CheckFailed, results(0).Problem)
+        Assert.AreEqual(1, log.Entries.Count)
+        Dim entry As Tuple(Of LogLevel, String, Exception) = log.Entries.Single()
+        Assert.AreEqual(LogLevel.Warning, entry.Item1)
+        Assert.IsInstanceOfType(entry.Item3, GetType(InvalidOperationException))
     End Sub
 
     ''' <summary>届くドライブの残りは、同時 4 本までで確かめる。UNC は問い合わせない。</summary>

@@ -613,7 +613,7 @@ Public Class IndexSettingsPage
     ''' ローカルの確かめは UI スレッドの外で並べて行い、全体で 5 秒まで（応答しなければ、ローカルは拒む）。戻りは、paths と同じ順。
     ''' </summary>
     Friend Shared Async Function CheckImportedRootsAsync(paths As IList(Of String)) As Task(Of List(Of String))
-        Dim results As List(Of RootCandidateResult) = Await RootCandidateCheck.CheckImportedAsync(paths, AddressOf RootKinds.Classify, AddressOf IsFolder, TimeSpan.FromSeconds(5))
+        Dim results As List(Of RootCandidateResult) = Await RootCandidateCheck.CheckImportedAsync(paths, AddressOf RootKinds.Classify, AddressOf IsFolder, TimeSpan.FromSeconds(5), AppServices.Log)
         Return results.Select(Function(result) RootCandidateCheck.Describe(result)).ToList()
     End Function
 

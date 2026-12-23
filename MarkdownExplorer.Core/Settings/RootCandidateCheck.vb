@@ -1,6 +1,7 @@
 ﻿Imports System.Threading
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
+Imports MarkdownExplorer.Core.Logging
 
 Namespace Settings
 
@@ -115,8 +116,9 @@ Namespace Settings
         ''' 過ぎた後に順番が来た問い合わせは、行わない。
         ''' </summary>
         Public Shared Async Function CheckImportedAsync(paths As IList(Of String), classify As Func(Of String, RootKind?), isFolder As Func(Of String, Boolean),
-                                                       timeout As TimeSpan) As Task(Of List(Of RootCandidateResult))
+                                                       timeout As TimeSpan, Optional log As ILog = Nothing) As Task(Of List(Of RootCandidateResult))
             If paths Is Nothing Then Throw New ArgumentNullException(NameOf(paths))
+            Dim sink As ILog = If(log, NullLog.Instance)
             Dim results(paths.Count - 1) As RootCandidateResult
             Dim places As New Dictionary(Of String, List(Of Integer))(StringComparer.OrdinalIgnoreCase)
             Dim noPlace As New List(Of Integer)()
@@ -144,10 +146,10 @@ Namespace Settings
                 Dim slots As New SemaphoreSlim(MaxParallelChecks, MaxParallelChecks)
                 Dim jobs As New List(Of Task)()
                 For Each list As List(Of Integer) In places.Values
-                    jobs.Add(CheckPlaceAsync(list, paths, classify, isFolder, slots, deadline, results))
+                    jobs.Add(CheckPlaceAsync(list, paths, classify, isFolder, slots, deadline, results, sink))
                 Next
                 For Each index As Integer In noPlace
-                    jobs.Add(CheckPlaceAsync(New List(Of Integer) From {index}, paths, classify, isFolder, slots, deadline, results))
+                    jobs.Add(CheckPlaceAsync(New List(Of Integer) From {index}, paths, classify, isFolder, slots, deadline, results, sink))
                 Next
                 Await Task.WhenAll(jobs).ConfigureAwait(False)
                 cts.Cancel()
@@ -158,8 +160,8 @@ Namespace Settings
         ''' <summary>1 つの場所のルートを確かめる（先頭の 1 本 → 応えたら残りを並べて。時間切れなら残りは問い合わせない）。</summary>
         Private Shared Async Function CheckPlaceAsync(indexes As List(Of Integer), paths As IList(Of String), classify As Func(Of String, RootKind?),
                                                       isFolder As Func(Of String, Boolean), slots As SemaphoreSlim, deadline As Task,
-                                                      results As RootCandidateResult()) As Task
-            Dim first As Task(Of RootCandidateResult) = RunOneAsync(paths(indexes(0)), classify, isFolder, slots, deadline)
+                                                      results As RootCandidateResult(), log As ILog) As Task
+            Dim first As Task(Of RootCandidateResult) = RunOneAsync(paths(indexes(0)), classify, isFolder, slots, deadline, log)
             If Await Task.WhenAny(first, deadline).ConfigureAwait(False) IsNot first Then
                 For Each index As Integer In indexes
                     results(index) = TimedOutFor(paths(index))
@@ -170,7 +172,7 @@ Namespace Settings
             If indexes.Count = 1 Then Return
             Dim rest As New List(Of Task(Of RootCandidateResult))()
             For position As Integer = 1 To indexes.Count - 1
-                rest.Add(RunOneAsync(paths(indexes(position)), classify, isFolder, slots, deadline))
+                rest.Add(RunOneAsync(paths(indexes(position)), classify, isFolder, slots, deadline, log))
             Next
             Await Task.WhenAny(Task.WhenAll(rest), deadline).ConfigureAwait(False)
             For position As Integer = 1 To indexes.Count - 1
@@ -181,7 +183,7 @@ Namespace Settings
 
         ''' <summary>順番（同時 <see cref="MaxParallelChecks"/> 本まで）が来て、まだ時間内なら 1 件確かめる。想定外の例外は CheckFailed にする。</summary>
         Private Shared Async Function RunOneAsync(path As String, classify As Func(Of String, RootKind?), isFolder As Func(Of String, Boolean),
-                                                  slots As SemaphoreSlim, deadline As Task) As Task(Of RootCandidateResult)
+                                                  slots As SemaphoreSlim, deadline As Task, log As ILog) As Task(Of RootCandidateResult)
             Await slots.WaitAsync().ConfigureAwait(False)
             Try
                 If deadline.IsCompleted Then Return TimedOutFor(path)
@@ -190,6 +192,7 @@ Namespace Settings
                         Try
                             Return Check(path, RootCandidateSource.Imported, classify, isFolder)
                         Catch ex As Exception
+                            log.Write(LogLevel.Warning, "取り込む設定のルートを確かめられなかった: " & path, ex)
                             Return New RootCandidateResult(ShapeOf(path, RootCandidateSource.Imported), Nothing, RootCandidateProblem.CheckFailed)
                         End Try
                     End Function).ConfigureAwait(False)
