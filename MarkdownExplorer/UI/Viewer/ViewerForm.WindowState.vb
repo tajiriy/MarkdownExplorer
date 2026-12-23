@@ -30,7 +30,8 @@ Partial Class ViewerForm
         SetZoom(settings.Zoom)
         Dim placement As WindowPlacement = Nothing
         If PlacementSource IsNot Nothing AndAlso Not PlacementSource.IsDisposed Then
-            Dim offset As Integer = LogicalToDeviceUnits(NewWindowOffset)
+            ' ずらす量は、位置を引き継ぐ窓の DPI で決める（この窓は、作ったときのシステムの DPI のままのことがある。M4-370）
+            Dim offset As Integer = SplitLayout.ToDevice(NewWindowOffset, PlacementSource.DeviceDpi)
             Dim source As Rectangle = If(PlacementSource.WindowState = FormWindowState.Normal, PlacementSource.Bounds, PlacementSource.RestoreBounds)
             source.Offset(offset, offset)
             placement = WindowPlacement.FromRectangle(source, PlacementSource.WindowState = FormWindowState.Maximized)

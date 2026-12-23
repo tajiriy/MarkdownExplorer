@@ -98,7 +98,8 @@ Namespace Platform
             Dim nativeWidth As Integer
             Dim nativeHeight As Integer
             If ImageList_GetIconSize(list, nativeWidth, nativeHeight) AndAlso nativeWidth > 0 AndAlso (nativeWidth <> size.Width OrElse nativeHeight <> size.Height) Then
-                Dim icon As IntPtr = ImageList_GetIcon(list, index, ILD_TRANSPARENT)
+                ' 選んだ行の色の重ねは、絵を取り出すときに付ける（ImageList_GetIcon は、描くときと同じ印を受け付ける）
+                Dim icon As IntPtr = ImageList_GetIcon(list, index, ILD_TRANSPARENT Or If(selected, ILD_SELECTED, 0UI))
                 If icon = IntPtr.Zero Then Return
                 Dim scaledDc As IntPtr = graphics.GetHdc()
                 Try

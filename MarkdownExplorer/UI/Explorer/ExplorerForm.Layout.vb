@@ -47,6 +47,8 @@ Partial Public Class ExplorerForm
             SetPreviewSize()
             ' サイドバーの字下げ（TreeView.Indent も WinForms が DPI に合わせない。M4-08）
             SidebarTree.Indent = LogicalToDeviceUnits(SidebarIndent)
+            ' サイドバーのアイコンの大きさ（イメージリストも WinForms は DPI に合わせない。M4-370）
+            FitSidebarImageSize()
             ' 行の間（M4-34。文字の高さが変わっていれば測り直す）
             TreeViewStyle.SetRowSpacing(SidebarTree, LogicalToDeviceUnits(RowSpacing))
             For Each pane As ExplorerPane In _panes
@@ -178,7 +180,8 @@ Partial Public Class ExplorerForm
         Next
         Dim placement As WindowPlacement = Nothing
         If PlacementSource IsNot Nothing AndAlso Not PlacementSource.IsDisposed Then
-            Dim offset As Integer = LogicalToDeviceUnits(NewWindowOffset)
+            ' ずらす量は、位置を引き継ぐ窓の DPI で決める（この窓は、作ったときのシステムの DPI のままのことがある。M4-370）
+            Dim offset As Integer = SplitLayout.ToDevice(NewWindowOffset, PlacementSource.DeviceDpi)
             Dim source As Rectangle = If(PlacementSource.WindowState = FormWindowState.Normal, PlacementSource.Bounds, PlacementSource.RestoreBounds)
             source.Offset(offset, offset)
             placement = WindowPlacement.FromRectangle(source, PlacementSource.WindowState = FormWindowState.Maximized)
