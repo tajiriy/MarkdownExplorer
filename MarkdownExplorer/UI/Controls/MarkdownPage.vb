@@ -52,6 +52,12 @@ Friend NotInheritable Class MarkdownPage
     ''' <summary>ページの準備ができた（ready）ことが、一度でもあったか。</summary>
     Private _readyReceived As Boolean
 
+    ''' <summary>入れ物の読み込みの後、ready を待つ時間（これを過ぎても一度も来なければ記録する。ふだんは 1 秒もかからない。M4-361）。</summary>
+    Private Const ReadyWaitMilliseconds As Integer = 15000
+
+    ''' <summary>ready が来ないことの見張り（<see cref="WatchForReady"/>）を、もう始めたか（最初の読み込みの 1 回だけ見る）。</summary>
+    Private _readyWatched As Boolean
+
     ''' <summary>本文の入れ物（テンプレート）を出している・読み込んでいる（False なら、PDF などの文書へ遷移している。M2-34）。</summary>
     Private _onTemplate As Boolean = True
 
@@ -351,6 +357,7 @@ Friend NotInheritable Class MarkdownPage
     ''' こちらで別の遷移に置き換えたときは、文書の印（入れ物へ戻る・別の文書）を先に変えているので、ここでは見ない。
     ''' </summary>
     Private Sub OnNavigationCompleted(sender As Object, e As CoreWebView2NavigationCompletedEventArgs)
+        WatchForReady(e.IsSuccess, e.WebErrorStatus)
         If _onTemplate OrElse Not _documentNavigating OrElse e.NavigationId <> _documentNavigationId Then Return
         _documentNavigating = False
         Dim timing As RenderTiming = _documentTiming
@@ -362,6 +369,32 @@ Friend NotInheritable Class MarkdownPage
         ElseIf DocumentFailed IsNot Nothing Then
             DocumentFailed.Invoke()
         End If
+    End Sub
+
+    ''' <summary>
+    ''' 入れ物（テンプレート）の読み込みが終わってから <see cref="ReadyWaitMilliseconds"/> たっても、ページの準備の知らせ（ready）が一度も来なければ、
+    ''' 記録に残す（M4-361）。ページのスクリプトは ES モジュールなので、1 つでも読めないと全体が動かず、本文が出ないままになる（04 §7.6）。画面には
+    ''' 何も出ないので、原因を追えるようにする。最初の読み込みの 1 回だけ見る（記録するだけで、動きは変えない）。
+    ''' </summary>
+    Private Async Sub WatchForReady(succeeded As Boolean, status As CoreWebView2WebErrorStatus)
+        If _readyReceived OrElse _readyWatched OrElse Not _onTemplate Then Return
+        _readyWatched = True
+        Try
+            Await Threading.Tasks.Task.Delay(ReadyWaitMilliseconds)
+            If _readyReceived OrElse Not _onTemplate Then Return
+            Dim source As String
+            Try
+                source = _core.Source
+            Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is Runtime.InteropServices.COMException OrElse TypeOf ex Is ObjectDisposedException
+                ' 待つ間に WebView2 を閉じた（ウィンドウを閉じた）。記録しない
+                Return
+            End Try
+            AppServices.Log.Write(LogLevel.Warning, String.Format(CultureInfo.InvariantCulture,
+                "{0}: ページの準備の知らせ（ready）が {1} 秒たっても来ない（ページのスクリプトを読み込めていない。入れ物の読み込みは{2}。今の URL: {3}）",
+                _name, ReadyWaitMilliseconds \ 1000, If(succeeded, "成功", "失敗〔" & status.ToString() & "〕"), source))
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Error, _name & ": ready の見張りで想定外の例外", ex)
+        End Try
     End Sub
 
     Private Sub Send(message As String)

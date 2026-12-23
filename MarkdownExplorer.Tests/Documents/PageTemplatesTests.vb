@@ -135,23 +135,29 @@ Public Class PageTemplatesTests
         If folder Is Nothing Then Assert.Fail("リポジトリの MarkdownExplorer\Assets\web が見つからない")
         Dim exported As New HashSet(Of String)({"state"})
         Dim used As New SortedSet(Of String)
+        Dim tooEarly As New List(Of String)
         For Each script As String In PageScriptFiles.Names
             ' 行コメント・import の行（'./page.js'）の中の言及は数えない
             Dim code As String = String.Join(vbLf, File.ReadAllLines(Path.Combine(folder, script.Replace("/"c, "\"c))).Where(Function(l) Not l.TrimStart().StartsWith("//", StringComparison.Ordinal) AndAlso Not l.StartsWith("import ", StringComparison.Ordinal)))
+            ' 先頭で受ける名前（const { … } = page）は、読み込んだ時点の値を写す。それより前に読み込むファイルが渡していないと、例外にならずに undefined のまま
+            ' 受けて、使ったときに初めて落ちる（読み込む順の入れ替え・ファイルの追加で起きる）。このファイルが渡す名前を数える前に確かめる
+            For Each m As Match In Regex.Matches(code, "^\s*const \{([^}]*)\} = page;", RegexOptions.Multiline)
+                For Each part As String In m.Groups(1).Value.Split(","c)
+                    Dim received As String = part.Trim()
+                    used.Add(received)
+                    If Not exported.Contains(received) Then tooEarly.Add(script & " の " & received)
+                Next
+            Next
             For Each m As Match In Regex.Matches(code, "^\s*page\.(\w+) = ", RegexOptions.Multiline)
                 exported.Add(m.Groups(1).Value)
             Next
             For Each m As Match In Regex.Matches(code, "\bpage\.(\w+)")
                 used.Add(m.Groups(1).Value)
             Next
-            For Each m As Match In Regex.Matches(code, "^\s*const \{([^}]*)\} = page;", RegexOptions.Multiline)
-                For Each part As String In m.Groups(1).Value.Split(","c)
-                    used.Add(part.Trim())
-                Next
-            Next
         Next
         Dim missing As List(Of String) = used.Where(Function(n) Not exported.Contains(n)).ToList()
         Assert.AreEqual(0, missing.Count, "渡されていない名前: " & String.Join(", ", missing))
+        Assert.AreEqual(0, tooEarly.Count, "先に読み込むファイルが渡していない名前を、先頭で受けている: " & String.Join(", ", tooEarly))
         Assert.IsTrue(used.Count > 20, "page.* の参照が少なすぎる（照合が効いていない）: " & used.Count)
     End Sub
     ''' <summary>2 つのテンプレートとも、Referer を付けない（外部の画像の要求に、アプリの資産の URL を知らせない。M4-287）。</summary>
