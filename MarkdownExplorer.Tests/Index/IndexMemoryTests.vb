@@ -1,5 +1,4 @@
 ﻿Imports System.Diagnostics
-Imports System.Runtime.InteropServices
 Imports System.Text.RegularExpressions
 Imports Microsoft.VisualStudio.TestTools.UnitTesting
 
@@ -12,8 +11,8 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 ''' 判定（04 §13。07 §4 の 3、M4-188）: どちらの構成も、5 つの GC 後（本体と同じ時点で LOH を圧縮した後）を定常の目標（200MB）で、
 ''' 初回スキャン・再スキャンの間の最大を 260MB で見る。保存と読み込みの間の最大は目標の対象外なので、悪くしていないかの上限（320MB）だけを見る。
 ''' プライベートバイトは GC が持つ領域の違いで回によって揺れるので、外れたら 1 回だけ（別のプロセスで）測り直す。
-''' 診断の exe と同じ見分け（単一インスタンスの GUID。04 §10）のアプリが起動中なら、診断のプロセスの引数がそちらに渡ってしまう（ウィンドウが前に出る）ので、
-''' 起動せずに結論を出さない。Debug のテストでは、見分けの違う利用者の Release が起動していても測る（M4-197）。
+''' 診断のコマンドは単一インスタンスの判定を通さないので（04 §10。M4-378）、診断の exe と同じ見分け（単一インスタンスの GUID）のアプリ
+''' （Release のテストなら、利用者のアプリ）が起動中でも、引数はそちらへ渡らず、測れる（動きの確かめ: <see cref="DiagnosticsBypassSingleInstance"/>）。
 ''' </summary>
 <TestClass>
 Public Class IndexMemoryTests
@@ -35,9 +34,6 @@ Public Class IndexMemoryTests
 
     ''' <summary>診断のコマンドを引数 arguments で別のプロセスで動かし、結果の行を返す。</summary>
     Private Function Run(arguments As String) As String()
-        If SameAppRunning() Then
-            Assert.Inconclusive("診断の exe と同じ見分けの MarkdownExplorer が起動中なので測らない（診断の引数がそちらに渡るため）")
-        End If
         Dim exe As String = GetType(MemoryDiagnostics).Assembly.Location
         Dim output As String = IO.Path.Combine(IO.Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N") & ".txt")
         Try
@@ -50,7 +46,7 @@ Public Class IndexMemoryTests
                     Assert.Fail("診断のプロセスが 5 分で終わらなかったので終了させた")
                 End If
             End Using
-            Assert.IsTrue(IO.File.Exists(output), "結果のファイルがない（診断の引数が、ほかの MarkdownExplorer に渡ったかもしれない）")
+            Assert.IsTrue(IO.File.Exists(output), "結果のファイルがない")
             Dim lines As String() = IO.File.ReadAllLines(output, Text.Encoding.UTF8)
             For Each line As String In lines
                 TestContext.WriteLine(line)
@@ -60,35 +56,6 @@ Public Class IndexMemoryTests
         Finally
             If IO.File.Exists(output) Then IO.File.Delete(output)
         End Try
-    End Function
-
-    ''' <summary>
-    ''' 診断の exe と同じ見分け（単一インスタンスの GUID。04 §10）の MarkdownExplorer が起動しているか。exe のメタデータにある GUID の文字列で見分ける
-    ''' （アプリでの確認の道具の Get-ExeIdentity と同じ）。版の先頭 2 つは見ない（同じとみなす）。exe を読めないものは、同じ見分けかもしれないとみなす。
-    ''' </summary>
-    Private Shared Function SameAppRunning() As Boolean
-        Dim identity As String = Marshal.GetTypeLibGuidForAssembly(GetType(MemoryDiagnostics).Assembly).ToString("D")
-        For Each running As Process In Process.GetProcessesByName("MarkdownExplorer")
-            Using running
-                Dim path As String = Nothing
-                Try
-                    path = running.MainModule.FileName
-                Catch ex As InvalidOperationException
-                    ' 調べている間に終わった
-                    Continue For
-                Catch ex As ComponentModel.Win32Exception
-                    ' 読めない（権限など）。同じ見分けかもしれない
-                    Return True
-                End Try
-                Try
-                    If Text.Encoding.ASCII.GetString(IO.File.ReadAllBytes(path)).IndexOf(identity, StringComparison.OrdinalIgnoreCase) >= 0 Then Return True
-                Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
-                    ' 読めない。同じ見分けかもしれない
-                    Return True
-                End Try
-            End Using
-        Next
-        Return False
     End Function
 
     ''' <summary>layout の構成でスキャンして保存し、別のプロセスで読み込む。両方の結果の行を返す。</summary>
@@ -170,5 +137,67 @@ Public Class IndexMemoryTests
         Assert.AreEqual(116, Average(lines, PathLine), 10, "フォルダのパスの平均が T2 の D:\ に近い")
         AssertWithinTargets("folders", lines)
     End Sub
+
+    ''' <summary>
+    ''' 先に起動して動かし続ける診断のプロセス A の件数。後から起動する B（2 万件。起動から 0.5 秒ほどで終わる）が終わるまで、A が動いている大きさにする
+    ''' （実測〔2026-12-23〕: テスト全体で Release 5 秒・Debug 10〜12 秒。B は A を起動して 2 秒後に起動するので、A は B の終わりの約 2 倍の間動く）。
+    ''' </summary>
+    Private Const LongRunningCount As Integer = 1500000
+
+    ''' <summary>
+    ''' 診断のコマンドは、単一インスタンスの判定を通さない（04 §10。M4-378）。診断のプロセス A が動いている間に、同じ見分けの診断のプロセス B を起動して、
+    ''' B が引数を A へ渡さずに、自分で測って結果を出すことを確かめる（判定を通していたころは、A が単一インスタンスの持ち主になり、B は引数を渡して結果を出さずに終わっていた）。
+    ''' 利用者のアプリに頼らない。A が先に終わっていたら失敗にする（スキップにしない。release.ps1 が止まるため）。Performance は付けない（タスクごとのビルドでも走らせる）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub DiagnosticsBypassSingleInstance()
+        Dim exe As String = GetType(MemoryDiagnostics).Assembly.Location
+        Dim token As String = Guid.NewGuid().ToString("N")
+        Dim outputA As String = IO.Path.Combine(IO.Path.GetTempPath(), "mdexplorer-tests-" & token & "-a.txt")
+        Dim outputB As String = IO.Path.Combine(IO.Path.GetTempPath(), "mdexplorer-tests-" & token & "-b.txt")
+        Dim processA As Process = Nothing
+        Dim processB As Process = Nothing
+        Dim timer As Stopwatch = Stopwatch.StartNew()
+        Try
+            processA = StartDiagnostics(exe, "c --count " & LongRunningCount.ToString(Globalization.CultureInfo.InvariantCulture) & " --out """ & outputA & """")
+            ' A がアプリの起動を終えて、単一インスタンスの持ち主になる時間を待つ
+            Threading.Thread.Sleep(2000)
+            Assert.IsFalse(processA.HasExited, "B を起動する時点で A が動いていない（A の件数を増やすこと）")
+            processB = StartDiagnostics(exe, "folders --count 20000 --out """ & outputB & """")
+            If Not processB.WaitForExit(CInt(TimeSpan.FromMinutes(2).TotalMilliseconds)) Then
+                Assert.Fail("診断のプロセス B が 2 分で終わらなかったので終了させた")
+            End If
+            Assert.IsFalse(processA.HasExited, "B が終わった時点で A が動いていない（B が A の途中で結果を出したことを確かめられない。A の件数を増やすこと）")
+            Assert.IsTrue(IO.File.Exists(outputB), "B の結果のファイルがない（B の引数が A へ渡ったかもしれない。診断のコマンドは単一インスタンスの判定を通さない）")
+            Dim lines As String() = IO.File.ReadAllLines(outputB, Text.Encoding.UTF8)
+            Assert.IsTrue(Results(lines).Count > 0, "B の結果の行がある: " & String.Join(Environment.NewLine, lines))
+            If Not processA.WaitForExit(CInt(TimeSpan.FromMinutes(2).TotalMilliseconds)) Then
+                Assert.Fail("診断のプロセス A が 2 分で終わらなかったので終了させた")
+            End If
+            TestContext.WriteLine("診断の 2 つを重ねて起動: 合計 " & timer.Elapsed.TotalSeconds.ToString("N1", Globalization.CultureInfo.InvariantCulture) & " 秒（A の件数 " & LongRunningCount & "）")
+        Finally
+            For Each running As Process In {processA, processB}
+                If running Is Nothing Then Continue For
+                Try
+                    ' 途中で失敗したときだけ。残すと、exe のロックを持ったままになる
+                    If Not running.HasExited Then
+                        running.Kill()
+                        running.WaitForExit()
+                    End If
+                Catch ex As InvalidOperationException
+                    ' もう終わっている
+                End Try
+                running.Dispose()
+            Next
+            If IO.File.Exists(outputA) Then IO.File.Delete(outputA)
+            If IO.File.Exists(outputB) Then IO.File.Delete(outputB)
+        End Try
+    End Sub
+
+    ''' <summary>診断のコマンド（--diag-memory）を arguments で別のプロセスで起動する（窓は出ない）。</summary>
+    Private Shared Function StartDiagnostics(exe As String, arguments As String) As Process
+        Dim start As New ProcessStartInfo(exe, MemoryDiagnostics.MemoryArgument & " " & arguments) With {.UseShellExecute = False, .CreateNoWindow = True}
+        Return Process.Start(start)
+    End Function
 
 End Class

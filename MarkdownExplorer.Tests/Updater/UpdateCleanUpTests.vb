@@ -171,6 +171,33 @@ Public Class UpdateCleanUpTests
         End Try
     End Sub
 
+    ''' <summary>更新中（印が持たれている）の診断のコマンドは、引数を残さずに見送る（測らずに終わる。更新の後の起動に診断のコマンドが混ざらないように。M4-378）。印がなければ見送らない。</summary>
+    <TestMethod>
+    Public Sub DiagnosticsLaunchWhileUpdatingIsDeferredWithoutSavingArguments()
+        Dim argsFile As String = MarkdownExplorer.UpdateMark.ArgsFile(_app)
+        Dim shown As New List(Of String)()
+        Dim show As Action(Of String) = Sub(text As String) shown.Add(text)
+        Try
+            Assert.IsFalse(MarkdownExplorer.UpdateMark.ShouldDefer({"--diag-memory", "c"}, _app, _root, DateTime.UtcNow, show), "印が持たれていない")
+            Dim release As Action = HoldMutex(MarkdownExplorer.UpdateMark.MutexName(_app))
+            Try
+                ' 古い引数のファイルがあっても、知らせない・足さない
+                File.WriteAllText(argsFile, "old.md" & Environment.NewLine)
+                File.SetLastWriteTimeUtc(argsFile, DateTime.UtcNow - MarkdownExplorer.UpdateMark.StaleAfter - TimeSpan.FromMinutes(1))
+                Assert.IsTrue(MarkdownExplorer.UpdateMark.ShouldDefer({"--diag-memory", "c", "--count", "10"}, _app, _root, DateTime.UtcNow, show))
+                Assert.AreEqual(0, shown.Count, "古い引数の知らせを出さない")
+                Assert.AreEqual(1, File.ReadAllLines(argsFile).Length, "引数を足さない")
+                File.Delete(argsFile)
+                Assert.IsTrue(MarkdownExplorer.UpdateMark.ShouldDefer({"--diag-scan"}, _app, _root, DateTime.UtcNow, show))
+                Assert.IsFalse(File.Exists(argsFile), "引数のファイルを作らない")
+            Finally
+                release()
+            End Try
+        Finally
+            If File.Exists(argsFile) Then File.Delete(argsFile)
+        End Try
+    End Sub
+
     ''' <summary>診断のコマンド（先頭の引数が --diag- で始まる）の起動では、途中で止まった知らせを出さない（測る前提で、メッセージボックスで止まらないように）。</summary>
     <TestMethod>
     Public Sub DiagnosticsLaunchIsRecognizedByFirstArgument()

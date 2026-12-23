@@ -22,6 +22,17 @@ Namespace My
             System.Windows.Forms.Application.EnableVisualStyles()
         End Sub
 
+        ''' <summary>
+        ''' 診断のコマンド（先頭の引数が <c>--diag-</c> で始まる起動）は、単一インスタンスの判定を通さない（起動中の同じ見分けのアプリへ引数を渡さず、このプロセスで測って終わる。
+        ''' 04 §10。M4-378）。フレームワークが作る <c>Main</c> は <c>My.Application.Run(args)</c> を呼ぶので、同じ名前の <c>Run</c> を置いて受ける
+        ''' （基底の <c>Run</c> は上書きできないので <c>Shadows</c>）。診断のコマンドかは BCL だけで見る（Core を読む前なので、ここで Core の型を使わない）。
+        ''' 見張り: SingleInstanceIdentityTests。
+        ''' </summary>
+        Friend Shadows Sub Run(commandLine As String())
+            If UpdateMark.IsDiagnosticsLaunch(commandLine) Then IsSingleInstance = False
+            MyBase.Run(commandLine)
+        End Sub
+
         ''' <summary>常に非表示のホスト（メインフォーム。04 §10）。見えるウィンドウを開くときに使う（M1-24）。</summary>
         Friend ReadOnly Property Host As HostForm
             Get
@@ -30,7 +41,7 @@ Namespace My
         End Property
 
         ''' <summary>
-        ''' 単一インスタンスの判定の後・<c>Startup</c> の前（Core を読む前）。更新用の exe が置き換えている間（更新中の印が持たれている）なら、起動の引数を残して
+        ''' 単一インスタンスの判定の後（診断のコマンドの起動には判定がない。上の <c>Run</c>）・<c>Startup</c> の前（Core を読む前）。更新用の exe が置き換えている間（更新中の印が持たれている）なら、起動の引数を残して
         ''' 何も開かずに終わる（02 §11.3 の 9。04 §10.1。M4-66）。このメソッドでは Core の型を使わない（使うと、置き換えの途中の DLL を読んでしまう）。
         ''' </summary>
         Protected Overrides Function OnInitialize(commandLineArgs As ObjectModel.ReadOnlyCollection(Of String)) As Boolean
@@ -65,6 +76,12 @@ Namespace My
         Private Sub MyApplication_Startup(sender As Object, e As StartupEventArgs) Handles Me.Startup
             ' 診断用のコマンド（初回フルスキャンの測定 M1-83a、名前索引のメモリの測定 M1-83b）なら、アプリの保存先を使わずに測って終わる
             If ScanDiagnostics.TryRun(e.CommandLine) OrElse MemoryDiagnostics.TryRun(e.CommandLine) Then
+                e.Cancel = True
+                Return
+            End If
+            ' 知らない診断のコマンド（先頭が --diag- で、上のどちらも受けなかった）は、何も開かずに終わる。診断のコマンドの起動は単一インスタンスの判定を外してあるので
+            ' （上の Run）、ふつうのアプリとして動かさない（保存データ・ログ・保存データの印・JIT の記録に触れず、メッセージも出さない。M4-378）
+            If UpdateMark.IsDiagnosticsLaunch(e.CommandLine) Then
                 e.Cancel = True
                 Return
             End If

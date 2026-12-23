@@ -55,7 +55,7 @@ function Read-CSharpSource([string]$FileName) {
 . (Join-Path $script:LibDir 'Logs.ps1')
 
 Export-ModuleMember -Function @(
-    'New-AppCheckWorkspace', 'Set-WorkspaceSetting', 'Start-AppCheck', 'Stop-AppCheck', 'Invoke-AppCheck', 'Invoke-SecondLaunch', 'Assert-SafeToOpen', 'Get-CheckScreen',
+    'New-AppCheckWorkspace', 'Set-WorkspaceSetting', 'Start-AppCheck', 'Stop-AppCheck', 'Invoke-AppCheck', 'Invoke-SecondLaunch', 'Invoke-DiagnosticsLaunch', 'Assert-SafeToOpen', 'Get-CheckScreen',
     'Get-AppWindow', 'Wait-AppWindow', 'Find-ChildWindow', 'Get-FocusedHandle',
     'Save-WindowImage', 'Save-ScreenImage',
     'Send-PostedClick', 'Send-PostedClickAtScreen', 'Send-RealClick', 'Send-RealDrag', 'Test-RealInputReady',

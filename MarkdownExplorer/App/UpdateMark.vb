@@ -156,7 +156,7 @@ Friend NotInheritable Class UpdateMark
 
     ''' <summary>
     ''' 起動を見送るか（<c>OnInitialize</c> から呼ぶ）。<c>--updated-from=</c>・<c>--update-failed</c> の起動（更新用の exe が起動したもの）は見送らない。
-    ''' 印が持たれていれば、起動の引数をファイルに残して True（何も開かずに終わる）。確かめられないとき（想定外）は、ふつうに起動する。
+    ''' 印が持たれていれば、起動の引数をファイルに残して True（何も開かずに終わる。診断のコマンドは、引数を残さずに True）。確かめられないとき（想定外）は、ふつうに起動する。
     ''' </summary>
     Friend Shared Function ShouldDefer(arguments As IEnumerable(Of String)) As Boolean
         Return ShouldDefer(arguments, AppFolder(), Environment.CurrentDirectory, DateTime.UtcNow,
@@ -175,6 +175,8 @@ Friend NotInheritable Class UpdateMark
                                                                  String.Equals(item, "--update-failed", StringComparison.OrdinalIgnoreCase))) Then Return False
         Try
             If Not IsHeld(folder) Then Return False
+            ' 診断のコマンドは、測らずに終わる。引数を残すと、更新の後の起動に診断のコマンドが混ざる（04 §10。M4-378）
+            If IsDiagnosticsLaunch(items) Then Return True
             Dim pendingFile As String = UpdateMark.ArgsFile(folder)
             Dim stale As Boolean = File.Exists(pendingFile) AndAlso utcNow - File.GetLastWriteTimeUtc(pendingFile) > StaleAfter
             File.AppendAllText(pendingFile, Update.CommandLineText.Join(items.Select(Function(item) ResolvePath(item, currentDirectory))) & Environment.NewLine, New UTF8Encoding(False))
