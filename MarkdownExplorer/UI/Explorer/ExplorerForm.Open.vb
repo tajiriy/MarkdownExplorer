@@ -10,6 +10,15 @@ Imports MarkdownExplorer.Platform
 ' XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
 Partial Public Class ExplorerForm
 
+    ' 開く・作る前にフォルダ folder に届くかを確かめた結果 status が、届く以外なら、ステータスバーに知らせを出して False を返す（届くなら True。
+    ' 文は <see cref="FolderStatusNotice"/>）。what があれば、開かなかった記録も残す（「ターミナルで開く」など。Nothing なら記録しない）。M4-360c。
+    Private Function AllowsFolderStatus(status As LocationStatus, folder As String, what As String) As Boolean
+        If status = LocationStatus.Available Then Return True
+        If what IsNot Nothing Then AppServices.Log.Write(LogLevel.Info, FolderStatusNotice.LogText(status, what, folder))
+        MessageLabel.PlainText = FolderStatusNotice.Message(status, folder)
+        Return False
+    End Function
+
     ''' <summary>
     ''' ダブルクリック／Enter で開く（02 §5.3、M1-14）。フォーカスのある項目（選ばれているもの）を 1 つだけ開く
     ''' （複数を選んでいても、アプリをまとめて起こさない。07 §1 #12）。Ctrl・Shift・Alt を押しているときは何もしない

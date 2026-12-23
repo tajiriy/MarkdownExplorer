@@ -1043,15 +1043,7 @@ Partial Public Class ExplorerForm
             If folder Is Nothing Then Return
             Dim status As LocationStatus = (Await AppServices.Locations.CheckAsync(folder, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True)).Status
             If IsDisposed Then Return
-            If status = LocationStatus.Missing Then
-                AppServices.Log.Write(LogLevel.Info, "ターミナルで開くフォルダが見つからないので開かなかった: " & folder)
-                MessageLabel.PlainText = "フォルダが見つかりません: " & folder
-                Return
-            ElseIf status = LocationStatus.Unavailable Then
-                AppServices.Log.Write(LogLevel.Info, "ターミナルで開くフォルダにアクセスできないので開かなかった: " & folder)
-                MessageLabel.PlainText = "場所にアクセスできません（未接続）: " & folder
-                Return
-            End If
+            If Not AllowsFolderStatus(status, folder, "ターミナルで開く") Then Return
             Dim settings As Core.Settings.ExternalAppsSettings = AppServices.Settings.ExternalApps
             ' 空白・引用符だけの値は、設定していないものとして既定の候補を使う
             Dim configured As Boolean = TerminalCommand.CleanFileName(settings.TerminalPath).Length > 0

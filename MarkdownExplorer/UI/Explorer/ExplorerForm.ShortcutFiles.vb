@@ -134,14 +134,7 @@ Partial Public Class ExplorerForm
     Private Async Function CheckShortcutFolderAsync(folder As String, token As CancellationToken) As Task(Of Boolean)
         Dim status As LocationStatus = (Await WaitOrCancelAsync(AppServices.Locations.CheckAsync(folder, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True), token)).Status
         If IsDisposed Then Return False
-        If status = LocationStatus.Missing Then
-            MessageLabel.PlainText = "フォルダが見つかりません: " & folder
-            Return False
-        ElseIf status <> LocationStatus.Available Then
-            MessageLabel.PlainText = "場所にアクセスできません（未接続）: " & folder
-            Return False
-        End If
-        Return True
+        Return AllowsFolderStatus(status, folder, Nothing)
     End Function
 
     ''' <summary>ショートカットを作る作業を始めて待つ（シャットダウンで待てるように、作業を覚えておく）。</summary>
@@ -226,13 +219,7 @@ Partial Public Class ExplorerForm
         Try
             Dim status As LocationStatus = (Await AppServices.Locations.CheckAsync(folder, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True)).Status
             If IsDisposed Then Return
-            If status = LocationStatus.Missing Then
-                MessageLabel.PlainText = "フォルダが見つかりません: " & folder
-                Return
-            ElseIf status <> LocationStatus.Available Then
-                MessageLabel.PlainText = "場所にアクセスできません（未接続）: " & folder
-                Return
-            End If
+            If Not AllowsFolderStatus(status, folder, Nothing) Then Return
             wizard = Await ShortcutCreator.StartWizardAsync(folder, AppServices.Log)
         Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ComponentModel.Win32Exception OrElse
                                    TypeOf ex Is InvalidOperationException

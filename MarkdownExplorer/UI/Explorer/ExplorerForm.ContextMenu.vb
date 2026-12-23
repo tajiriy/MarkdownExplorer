@@ -951,15 +951,7 @@ Partial Public Class ExplorerForm
         End If
         Dim status As LocationStatus = (Await AppServices.Locations.CheckAsync(target, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True)).Status
         If IsDisposed Then Return Nothing
-        If status = LocationStatus.Missing Then
-            AppServices.Log.Write(LogLevel.Info, what & "フォルダが見つからないので開かなかった: " & target)
-            MessageLabel.PlainText = "フォルダが見つかりません: " & target
-            Return Nothing
-        ElseIf status = LocationStatus.Unavailable Then
-            AppServices.Log.Write(LogLevel.Info, what & "フォルダにアクセスできないので開かなかった: " & target)
-            MessageLabel.PlainText = "場所にアクセスできません（未接続）: " & target
-            Return Nothing
-        End If
+        If Not AllowsFolderStatus(status, target, what) Then Return Nothing
         Return target
     End Function
 
