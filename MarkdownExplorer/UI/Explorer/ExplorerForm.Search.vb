@@ -57,19 +57,13 @@ Partial Public Class ExplorerForm
     Private _searchPending As Boolean
 
     ''' <summary>検索ボックスで Enter を押したが、今の入力の結果がまだない。結果が出たら、選んだ項目（先頭）を開く（M1-87）。</summary>
-    Private _openWhenReady As Boolean
+    Private ReadOnly _openWait As New OpenWhenReady()
 
     ''' <summary>利用実績・ピンの写しを初めて作り終えた（作れなかったときも。M1-87）。</summary>
     Private _quickAccessSettled As Boolean
 
     ''' <summary>写しを作る最初の試みを終えたら 1（そのとき 1 回だけ UI スレッドへ知らせる）。</summary>
     Private _quickAccessFirstAttemptDone As Integer
-
-    ''' <summary>結果を待って開く Enter を押した時刻（Stopwatch のタイムスタンプ）。</summary>
-    Private _openRequestedAt As Long
-
-    ''' <summary>結果を待って開くのが「場所を開く」（Ctrl+Enter。M1-89）か。</summary>
-    Private _openLocationWhenReady As Boolean
 
     ''' <summary>開けなかったので、索引から消すかを確かめ直している項目のパス（同じ項目を重ねて確かめない。M1-89a）。</summary>
     Private ReadOnly _checkingMissing As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
@@ -147,7 +141,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub SetSearchMode(mode As SearchMode)
         ' 条件を変えたら、Enter で待っていた項目は開かない
-        _openWhenReady = False
+        _openWait.Cancel(OpenWaitCancelReason.ModeChanged)
         ShowSearchMode(mode)
         AppServices.Settings.Search.LastMode = mode
         If String.IsNullOrWhiteSpace(SearchBox.Text) Then Return
@@ -255,7 +249,7 @@ Partial Public Class ExplorerForm
     Private Sub RerunSearchAfterConditionChanged()
         ' タブを切り替えて、そのタブの条件を戻している間は、検索し直さない（M4-19）
         If _restoringTab Then Return
-        _openWhenReady = False
+        _openWait.Cancel(OpenWaitCancelReason.ConditionChanged)
         If Not ActivePane.IsShowingResults OrElse ActivePane.ShowingCandidates OrElse String.IsNullOrWhiteSpace(SearchBox.Text) Then Return
         SearchDelayTimer.Stop()
         If NativeMethods.IsComposing(SearchBox.Handle) Then
@@ -321,7 +315,7 @@ Partial Public Class ExplorerForm
     Private Sub SearchBox_TextChanged(sender As Object, e As EventArgs) Handles SearchBox.TextChanged
         If _suppressSearch Then Return
         ' Enter の後に打ち足したら、前の入力の結果は開かない
-        _openWhenReady = False
+        _openWait.Cancel(OpenWaitCancelReason.InputChanged)
         SearchDelayTimer.Stop()
         SearchDelayTimer.Start()
     End Sub
@@ -451,7 +445,7 @@ Partial Public Class ExplorerForm
             CancelSearches(pane)
             _searchWaitingForFullText = False
             _searchPending = False
-            _openWhenReady = False
+            _openWait.Cancel(OpenWaitCancelReason.QueryCleared)
             If _showingSearchMessage Then ShowSearchMessage("")
             If pane.ShowingCandidates Then
                 ShowCandidates(pane, SelectedResultPath(pane))
@@ -484,7 +478,7 @@ Partial Public Class ExplorerForm
             ' 索引の読み込みを待つ（02 §3.1: 入力は受け付け、一覧に「索引を読み込み中」と出す。読み込みが終わったら同じクエリで検索し、それまでは Enter で何も開かない）
             CancelSearches(pane)
             _searchPending = False
-            _openWhenReady = False
+            _openWait.Cancel(OpenWaitCancelReason.IndexNotReady)
             _searchWaitingForIndex = service IsNot Nothing
             ShowListMessage(pane, If(service Is Nothing, "名前索引を使えません（ログを確認してください）", "索引を読み込み中…（読み込みが終わったら検索します）"))
             Return
@@ -584,7 +578,7 @@ Partial Public Class ExplorerForm
     ''' <summary>今の検索が結果を出せなかった。Enter で待っていた項目は開かない（表示は前のまま）。</summary>
     Private Sub SearchFailed()
         _searchPending = False
-        _openWhenReady = False
+        _openWait.Cancel(OpenWaitCancelReason.SearchFailed)
     End Sub
 
     ''' <summary>
@@ -671,23 +665,23 @@ Partial Public Class ExplorerForm
         ' 写しなしで作った結果は、写しを作り終えて、写しがない（データベースを使えない）と分かったときだけ最終。
         ' 写しを作り終えないまま Enter から上限の時間が過ぎたら、写しを待たずに最終とする
         Return Not pane.ShownWithoutQuickAccess OrElse (_quickAccessSettled AndAlso Volatile.Read(_quickAccessSnapshot) Is Nothing) OrElse
-               (_openWhenReady AndAlso Not _quickAccessSettled AndAlso
-                Stopwatch.GetTimestamp() - _openRequestedAt >= QuickAccessWaitLimit.TotalSeconds * Stopwatch.Frequency)
+               (_openWait.IsWaiting AndAlso Not _quickAccessSettled AndAlso
+                Stopwatch.GetTimestamp() - _openWait.RequestedAt >= QuickAccessWaitLimit.TotalSeconds * Stopwatch.Frequency)
     End Function
 
     ''' <summary>Enter で待っていた項目を、今の入力の最終の結果が出ていれば開く。</summary>
     Private Sub OpenWhenReadyIfFinal(pane As ExplorerPane)
-        If Not _openWhenReady OrElse Not ResultsAreFinal(pane) Then Return
-        _openWhenReady = False
+        If Not _openWait.IsWaiting OrElse Not ResultsAreFinal(pane) Then Return
+        _openWait.Complete()
         ' 結果を待って開く道では、利用者は何が選ばれたかを見ていない。実行できる種類は開かずに選んだままにし、もう一度 Enter で開く（S-08。M4-320）
-        If Not _openLocationWhenReady Then
+        If Not _openWait.OpensLocation Then
             Dim waited As SearchResultRow = SelectedResultRowOf(pane)
             If waited IsNot Nothing AndAlso waited.Kind = SearchRowKind.Item AndAlso Not waited.IsFolder AndAlso RiskyFileTypes.IsExecutableType(waited.Name) Then
                 ShowSearchMessage("実行ファイルなので、もう一度 Enter で開きます: " & waited.Name)
                 Return
             End If
         End If
-        OpenSelectedResult(pane, _openLocationWhenReady)
+        OpenSelectedResult(pane, _openWait.OpensLocation)
     End Sub
 
     ''' <summary>検索結果・候補で選んでいる行（フォーカスのある項目。なければ選んだうちの最初）。なければ Nothing。</summary>
@@ -775,7 +769,7 @@ Partial Public Class ExplorerForm
     Private Sub SortResultsBy(header As ColumnHeader)
         ' 候補表示は欄ごとの並び（よく使う・最近使った）なので、列では並べ替えない
         If ActivePane.ShowingCandidates Then Return
-        _openWhenReady = False
+        _openWait.Cancel(OpenWaitCancelReason.SortChanged)
         Dim column As SearchSortColumn
         If header Is ActivePane.NameColumn Then
             column = SearchSortColumn.Name
@@ -850,7 +844,7 @@ Partial Public Class ExplorerForm
         ' 検索の進みはウィンドウに 1 つで、アクティブなペインのもの（M4-172）
         If active Then
             _candidatesVersion += 1
-            _openWhenReady = False
+            _openWait.Cancel(OpenWaitCancelReason.ResultsLeft)
         End If
         UpdateTabTitle(pane)
         If active Then
@@ -928,12 +922,12 @@ Partial Public Class ExplorerForm
                     If Not ActivePane.IsShowingResults Then
                         ' フォルダ表示: 空の検索ボックスの ↓ で候補表示にする（フォーカスしただけでは出さない。02 §3.1 の表、M4-01）
                         If keyData <> Keys.Down OrElse Not String.IsNullOrWhiteSpace(SearchBox.Text) Then Return False
-                        _openWhenReady = False
+                        _openWait.Cancel(OpenWaitCancelReason.CandidatesRequested)
                         ShowCandidates(ActivePane)
                         Return True
                     End If
                     ' 一覧の選択を動かす（フォーカスは検索ボックスのまま。続けて入力できる）
-                    _openWhenReady = False
+                    _openWait.Cancel(OpenWaitCancelReason.SelectionMoved)
                     MoveResultSelection(If(keyData = Keys.Up, -1, 1))
                     Return True
                 Case Keys.Enter, Keys.Control Or Keys.Enter
@@ -949,7 +943,7 @@ Partial Public Class ExplorerForm
                 Case Keys.Tab
                     ' 一覧へフォーカスを移す（ファイル操作・複数選択のため。表示はそのまま）。変換中の Tab は IME に任せる
                     If NativeMethods.IsComposing(SearchBox.Handle) Then Return False
-                    _openWhenReady = False
+                    _openWait.Cancel(OpenWaitCancelReason.FocusMovedToList)
                     ActivePane.List.Focus()
                     Return True
                 Case Keys.Escape
@@ -993,7 +987,7 @@ Partial Public Class ExplorerForm
     ''' 用意を待っているとき）、出てから開く。索引の読み込みを待っている間は何も開かない。
     ''' </summary>
     Private Sub OpenFromSearchBox(location As Boolean)
-        _openWhenReady = False
+        _openWait.Cancel(OpenWaitCancelReason.EnterPressed)
         Dim text As String = SearchBox.Text
         If String.IsNullOrWhiteSpace(text) Then
             ' 候補表示（作っている途中で、前の検索結果が残っているときは開かない）
@@ -1011,9 +1005,7 @@ Partial Public Class ExplorerForm
             OpenSelectedResult(ActivePane, location)
             Return
         End If
-        _openWhenReady = True
-        _openLocationWhenReady = location
-        _openRequestedAt = Stopwatch.GetTimestamp()
+        _openWait.Begin(location, Stopwatch.GetTimestamp())
         ' 利用実績・ピンの写しの用意が長くかかっても（app.db が応答しないなど）待ち続けないよう、上限が来たら確かめ直す
         Task.Delay(QuickAccessWaitLimit).ContinueWith(Sub(done) PostToUi(Sub() OpenWhenReadyIfFinal(ActivePane)))
     End Sub
@@ -1023,7 +1015,7 @@ Partial Public Class ExplorerForm
     ''' クエリを消してフォルダ表示に戻り、一覧へフォーカスを移す。
     ''' </summary>
     Private Sub EscapeFromSearchBox()
-        _openWhenReady = False
+        _openWait.Cancel(OpenWaitCancelReason.EscapePressed)
         If ActivePane.IsShowingResults AndAlso Not ActivePane.ShowingCandidates Then
             ClearSearchQuery()
             RunSearch(ActivePane)
@@ -1039,7 +1031,7 @@ Partial Public Class ExplorerForm
         CancelSearches(pane)
         _searchPending = False
         _searchWaitingForIndex = False
-        _openWhenReady = False
+        _openWait.Cancel(OpenWaitCancelReason.CandidatesLeft)
         If _showingSearchMessage Then ShowSearchMessage("")
         If pane.IsShowingResults Then
             LeaveResults(pane)
@@ -1438,7 +1430,7 @@ Partial Public Class ExplorerForm
     ''' <summary>検索ボックス・一覧からフォーカスが離れた。候補表示のまま、ほかの所（サイドバー・アドレスバーなど）を操作したら、フォルダ表示に戻る（02 §3.1 の表）。</summary>
     Private Sub SearchOrList_Leave(sender As Object, e As EventArgs) Handles SearchBox.Leave, ItemList1.Leave, ItemList2.Leave, ItemList3.Leave
         ' 検索ボックスを離れたら（一覧で別の項目を選ぶなど）、Enter で待っていた項目は開かない
-        If sender Is SearchBox Then _openWhenReady = False
+        If sender Is SearchBox Then _openWait.Cancel(OpenWaitCancelReason.SearchBoxLeft)
         ' フォーカスの移り先は、この後で決まる
         If ActivePane.ShowingCandidates Then BeginInvoke(New MethodInvoker(AddressOf LeaveCandidatesIfFocusMovedAway))
     End Sub

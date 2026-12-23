@@ -43,7 +43,7 @@ Partial Public Class ExplorerForm
         Dim catalog As ZipCatalog = pane.ArchiveCatalog
         If folder Is Nothing OrElse catalog Is Nothing Then
             _searchPending = False
-            _openWhenReady = False
+            _openWait.Cancel(OpenWaitCancelReason.ZipUnavailable)
             ShowListMessage(pane, "zip の中を読めていないので、探せません（F5 で読み直せます）")
             Return
         End If
@@ -77,7 +77,7 @@ Partial Public Class ExplorerForm
             _searchPending = False
             If presentation Is Nothing Then
                 ' zip のパスが索引の形にならない（来ないはず）
-                _openWhenReady = False
+                _openWait.Cancel(OpenWaitCancelReason.ZipUnavailable)
                 ShowListMessage(pane, "この zip の中は探せません")
                 Return
             End If

@@ -26,7 +26,7 @@ Partial Public Class ExplorerForm
         If scope = SearchScope.All OrElse Not IsInZip(pane) Then Return False
         CancelSearches(pane)
         _searchPending = False
-        _openWhenReady = False
+        _openWait.Cancel(OpenWaitCancelReason.ScopedSearchRefused)
         _searchWaitingForIndex = False
         _searchWaitingForFullText = False
         ShowListMessage(pane, notice)

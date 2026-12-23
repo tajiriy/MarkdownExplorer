@@ -152,7 +152,7 @@ Partial Public Class ExplorerForm
         _searchPending = False
         _searchWaitingForIndex = False
         _searchWaitingForFullText = False
-        _openWhenReady = False
+        _openWait.Cancel(OpenWaitCancelReason.SearchProgressStopped)
         _candidatesVersion += 1
     End Sub
 
@@ -190,7 +190,7 @@ Partial Public Class ExplorerForm
         If store Is Nothing OrElse fullText Is Nothing Then
             _fullTextRunner.Cancel()
             _searchPending = False
-            _openWhenReady = False
+            _openWait.Cancel(OpenWaitCancelReason.FullTextUnavailable)
             Dim message As String
             If service Is Nothing Then
                 message = "名前索引を使えません（ログを確認してください）"
