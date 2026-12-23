@@ -600,7 +600,7 @@ Public Class HostForm
     ''' </summary>
     Friend Sub HandleNextInstance(arguments As IEnumerable(Of String))
         Dim request As LaunchRequest = LaunchArguments.Parse(arguments, Nothing, AppServices.Settings.General.MarkdownExtensions)
-        If Not _started Then
+        If LaunchPlanner.ShouldQueue(_started) Then
             _pendingLaunches.Add(request)
             Return
         End If
@@ -614,27 +614,24 @@ Public Class HostForm
     ''' 02 §3.1。M4-151）。開けないパスは、その旨を知らせる。
     ''' </summary>
     Private Sub HandleLaunch(request As LaunchRequest, firstLaunch As Boolean)
-        If request.IgnoredArguments.Count > 0 Then
-            AppServices.Log.Write(LogLevel.Info, If(request.IsDiagnostics, "診断用のコマンドは、起動中のアプリでは使わない: ", "起動の引数のうち使わなかったもの: ") &
-                                                 String.Join(" ", request.IgnoredArguments))
-        End If
-        ' 2 つ目の起動の診断用のコマンドは、記録だけにする（ウィンドウを開かず、前にも出さない。M2-56）
-        If request.IsDiagnostics AndAlso Not firstLaunch Then Return
-        ' 開くものがないとき・開けないときに、代わりに起動時のフォルダのエクスプローラを開くか（見えるウィンドウが 1 つもなくならないように）
-        Dim needsWindow As Boolean = firstLaunch OrElse (_windows.Count = 0 AndAlso _launchesInProgress = 0)
-        Select Case request.Kind
-            Case LaunchTargetKind.Markdown
+        ' 何をするかの判断は Core の LaunchPlanner（M4-357b）。ここは決定のとおりに開くだけ
+        Dim plan As LaunchPlan = LaunchPlanner.Decide(request, firstLaunch, _windows.Count, _launchesInProgress)
+        If plan.LogIgnored IsNot Nothing Then AppServices.Log.Write(LogLevel.Info, plan.LogIgnored)
+        Select Case plan.Action
+            Case LaunchAction.None
+                Return
+            Case LaunchAction.OpenDocument
                 OpenLaunchedDocument(request.Path, request.NewWindow)
-            Case LaunchTargetKind.Location
+            Case LaunchAction.OpenLocation
                 OpenLocation(request.Path, request.NewWindow)
-            Case LaunchTargetKind.Rejected
+            Case LaunchAction.Reject
                 AppServices.Log.Write(LogLevel.Warning, "起動の引数を開かなかった: " & request.Problem)
-                If needsWindow Then OpenStartupExplorer()
+                If plan.OpenStartupExplorer Then OpenStartupExplorer()
                 Dim owner As Form = LastActive(Of Form)(Function(candidate) True)
                 MessageBox.Show(owner, request.Problem, "MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Information)
             Case Else
                 ' 引数なしの起動は、エクスプローラを使いたいとき。ビューワなどほかのウィンドウだけなら、前に出さずにエクスプローラを開く（07 §1 の 405）
-                Dim explorer As ExplorerForm = If(request.NewWindow, Nothing, LastActive(Of ExplorerForm)(Function(candidate) candidate.CanReuse))
+                Dim explorer As ExplorerForm = If(plan.ReuseExplorer, LastActive(Of ExplorerForm)(Function(candidate) candidate.CanReuse), Nothing)
                 If explorer Is Nothing Then
                     OpenStartupExplorer()
                 Else
@@ -730,8 +727,7 @@ Public Class HostForm
     ''' プロセスを残さない（保存してから終える）。最初の起動の引数を処理し終える前（<see cref="OpenFirstWindow"/> が確かめる）と、ホストが閉じる途中は、何もしない。
     ''' </summary>
     Private Sub CloseIfNothingOpened()
-        If _closingWindows OrElse IsDisposed OrElse Not _started Then Return
-        If _windows.Count = 0 AndAlso _launchesInProgress = 0 Then SaveAndClose(False)
+        If LaunchPlanner.ShouldCloseHost(_closingWindows, IsDisposed, _started, _windows.Count, _launchesInProgress) Then SaveAndClose(False)
     End Sub
 
     ''' <summary>path の大きさ（バイト）。見られなければ Nothing（記録する）。UI スレッドの外で呼ぶ。クラウドのみのファイルもダウンロードさせない（属性だけを見る）。</summary>
