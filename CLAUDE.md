@@ -61,14 +61,14 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 
 - タスクは 06 §1.1 の流れ（プラン → 実装 → ビルド・テスト → 差分のレビュー〔`code-reviewer`。スレッド・ファイル操作・COM・保存データなどに触れるタスクだけ。ほかは要望の終わりにまとめて〕→ コミット）で進める。要望の区切りでは 06 §1.4、マイルストーンの区切りでは 06 §1.2 のレビュー（`milestone-reviewer`・`spec-reviewer`）を行う。ユーザーの確認を待たずに最後のタスクまで進め、判断は 06 §1.3 に従う。要望ごとに新しい会話で始める。
 - 大きな文書（仕様書・06・07 とそのアーカイブ）は全体を読まず、Grep で探して Read の offset と limit で要る範囲だけを読む。サブエージェントに頼むときは、要る記述をプロンプトに入れて渡し、読み直させない。
-- ソースコード（`.vb`・`.vbproj`・`.resx`・`.ps1` など）を変えたら、必ず `.\build.ps1 -SkipPerformanceTests` を実行し（索引・検索を変えたときと要望の区切りでは性能テストも。06 §1.1 の 4）、エラーがなく単体テストが通ることを確かめてから完了とする。結果は報告に含める。警告が増えたら原因を調べる。`spikes/` だけを変えたときは、そのスパイクを直接ビルドして確かめる。
+- ソースコード（`.vb`・`.vbproj`・`.resx`・`.ps1` など）を変えたら、必ず `.\build.ps1 -SkipPerformanceTests` を実行し（索引・検索を変えたときは性能テストも。要望の区切りでは `.\build.ps1 Release` で、性能テストを含めて。06 §1.1 の 4・§1.4 の 3）、エラーがなく単体テストが通ることを確かめてから完了とする。結果は報告に含める。警告が増えたら原因を調べる。`spikes/` だけを変えたときは、そのスパイクを直接ビルドして確かめる。
 - Core の処理を追加・変更したら、単体テストを追加する（対象は 04 §13）。
 - 画面を変えたら、アプリを起動して確認する。手引き（守ること・効くやり方・注意）は `docs/08-app-checks.md`、道具は `tools/appcheck/AppCheck.psm1`（`Invoke-AppCheck` で起動から後始末までを囲む）。確認で新しく分かったことは、メモリではなく 08 に足す（ユーザーが読めるように）。
 - アプリでの確認では、利用者の保存データ（`%LOCALAPPDATA%\MarkdownExplorer`。設定・索引・利用の記録）を書き換えない。Debug ビルドを、環境変数 `MDEXPLORER_DEBUG_DATA_DIR` に一時フォルダの絶対パスを入れて起動する（`docs/07-decision-log.md` §1 の 263。M4-00）。利用者のアプリ（Release）は起動したままでよい（Debug は単一インスタンスの見分けが違い、並べて起動できる。M4-197）。同じ見分けの MarkdownExplorer（ほかの Debug など）が起動していれば確かめない（引数がそちらに渡るため。道具が見分けて断る）。更新（02 §11）を確かめるときは、Debug ビルドで環境変数 `MDEXPLORER_DEBUG_UPDATE_URL` に `http://127.0.0.1:<port>/...` の偽のサーバーの URL を入れる（本物の GitHub にはつながない）。再起動まで確かめるときは、Debug の出力を一時フォルダに写してから起動する（更新がビルドの出力を置き換えないように。04 §13）。終わったら、本物の保存先のファイルの一覧・大きさ・更新日時が変わっていないことを確かめる（利用者のアプリが起動中なら比べられないので、アプリが確認用の保存先の印を取ったことで代える。道具がする。08 §1）。Release の exe は環境変数を読まず、本物の保存先を使うので、Release で時間を測るときは 07 §1 の 263 の一時的な変更をしてから起動し、利用者のアプリを閉じてもらう（計測用の Release は利用者のアプリと同じ見分けなので、引数がそちらに渡る。道具は Release を扱わないので見張らない）。
 - 単体テストでは、実際の `%LOCALAPPDATA%\MarkdownExplorer` やユーザーのフォルダを読み書きしない。保存先とファイルシステムを差し替えられるようにし、一時フォルダを使う。
 - Debug 用の環境変数（`MDEXPLORER_DEBUG_*`）を読むコードと、その名前の定数は、`#If DEBUG Then` の中にだけ書く（Release の exe は読まない）。`#If DEBUG` の外で `Environment.GetEnvironmentVariable` を使うときは、見張りのテスト（`RepositoryGuardTests` の `AllowedEnvironmentReads`）の一覧に足す。
 - `.md` の関連付け（HKCU のレジストリ）、OneDrive のファイルの状態、一時フォルダの外のファイルなど、ユーザーの環境を変える動作確認は実行しない。`docs/07-decision-log.md` §3 に積み、ユーザーにまとめて頼む。ファイル操作の動作確認は一時フォルダの中で行う。
-- NuGet パッケージと同梱する JS ライブラリは、許容的なライセンス（MIT・BSD・Apache-2.0 など）で net48 か netstandard2.0 に対応していれば、承認なしで追加してよい。理由・ライセンスをコミットメッセージと `docs/07-decision-log.md` §2 に、ライセンス表記を `THIRDPARTY-NOTICES.txt` に書く。それ以外はユーザーに確認する。
+- NuGet パッケージと同梱する JS ライブラリは、許容的なライセンス（MIT・BSD・Apache-2.0 など）で net48 か netstandard2.0 に対応していれば、承認なしで追加してよい。理由・ライセンスをコミットメッセージと `docs/07-decision-log.md` §2 に、ライセンス表記を `THIRDPARTY-NOTICES.txt` に書く。それ以外はユーザーに確認する。足す・上げるときは、公開から日の浅い版を避け（目安は 2 週間。07 §2 の M2-17・§1 の 476）、取り込みの前にサブエージェント `malware-checker`（`.claude/agents/malware-checker.md`。読み取り専用）で実物（公式のハッシュ・署名・中身の差）を確かめる。
 
 ## 技術スタックと制約
 
@@ -103,7 +103,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 | `build.ps1` | ビルドと単体テスト |
 | `release.ps1` | GitHub リリースの作成 |
 | `tools/icon/` | アプリのアイコン（`MarkdownExplorer/AppIcon.ico`）と文書のアイコン（`MarkdownExplorer/Assets/MarkdownDocument.ico`）を描くスクリプト（`make-icon.ps1`。M4。ソリューションの外） |
-| `tools/appcheck/` | アプリでの確認の道具（`AppCheck.psm1`）と見本（`Sample-Check.ps1`）。使い方は `docs/08-app-checks.md`。ソリューションの外 |
+| `tools/appcheck/` | アプリでの確認の道具（`AppCheck.psm1`）、見本（`Sample-Check.ps1`）、エクスプローラの主な動きの確かめ（`Check-Explorer.ps1`。ExplorerForm を変えたら `-Only '@core'`、要望の終わりに全部）。使い方は `docs/08-app-checks.md`。ソリューションの外 |
 
 構成の決まり（04 §3）:
 
@@ -159,6 +159,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - 配布 zip（`dist\MarkdownExplorer-vX.Y.Z-win-x64.zip`）には、`MarkdownExplorer\bin\Release` の中身を pdb と XML ドキュメントを除いてすべて入れる。実行に必要なもの（NuGet の DLL、`runtimes\` のネイティブ DLL、`Assets\web` など）は出力フォルダにコピーされるように設定し、不要なものは出力しない。
 - zip の隣の `<zip の名前>.sha256`（`<16 進 64 文字>  <zip の名前>`）と `MarkdownExplorer-vX.Y.Z-win-x64.md`（`-NotesFile` の中身）は、社内の配布フォルダ（02 §11.5）に zip と一緒に置くためのもの。リリースに添え、DryRun では `dist\` に残す（07 §1 の 332）。
 - サードパーティの DLL や JS（Markdig、WebView2、highlight.js、Mermaid、KaTeX など）を同梱したら、リポジトリのルートの `THIRDPARTY-NOTICES.txt` にライセンス表記を追加する。`release.ps1` が zip に入れる（サードパーティの DLL があるのにこのファイルがなければ、リリースを中止する）。
+- リリースの前の決まった手順: `-DryRun`（zip の作成までを通す）→ `malware-checker` で配布 zip とビルドの出力を確かめる → 本番（`release.ps1`）。部品を上げた要望では、リリースの前に、その版が nuget.org で非公開・非推奨になっていないかも見る（`malware-checker` が引く）。
 - リリースノートは日本語で、ツールを使う人向けに書く（ダウンロードと起動の手順、主な機能・変更点）。ルートに一時ファイル `release-notes-vX.Y.Z.md` を作って `-NotesFile` で渡す（.gitignore 済み）。
 - リリースを作ったら、06 §7 の終えた要望の節を `docs/06-tasks-archive.md` へ移す（06 §1。06 を今の要望だけにしておく）。
 - `release.ps1` は、このリポジトリの中の exe から起動している MarkdownExplorer を終了させてからビルドする。
