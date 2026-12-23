@@ -471,7 +471,9 @@ Namespace FullText
             End If
             _reconcileDeferredSince = Nothing
             Dim watch As Stopwatch = Stopwatch.StartNew()
-            Dim facts As List(Of FullTextChangeFacts) = _store.Read(Function(index) FullTextReconciler.Gather(index, target))
+            ' 名前索引の全体をなめる長い読み取りなので、長い読み取りの門を通す（書き込みを待たせる間も、検索は待たされない。B-IX-11。M4-368a）。
+            ' 写しを取った後の SQLite との比べ・待ち行列の予約は、門の外で行う
+            Dim facts As List(Of FullTextChangeFacts) = _store.ReadLong(Function(index) FullTextReconciler.Gather(index, target))
             Dim plan As FullTextPlan
             Try
                 Using connection As Microsoft.Data.Sqlite.SqliteConnection = _database.OpenConnection()
