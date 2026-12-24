@@ -1384,10 +1384,58 @@ function Start-AddressEdit($s) {
     }
 }
 
+function Get-AddressPlace($Ui) {
+    # アドレスの入力欄と、その枠（親の窓）との余白（画素。負なら、枠の外へはみ出している）
+    $edit = Get-Rect $Ui.Address
+    $frame = Get-Rect ([MdxAppCheck.Win32]::GetAncestor($Ui.Address, 1))
+    return [pscustomobject]@{
+        Left = $edit.Left - $frame.Left; Right = $frame.Right - $edit.Right; Top = $edit.Top - $frame.Top; Bottom = $frame.Bottom - $edit.Bottom
+        Width = $edit.Width; FrameWidth = $frame.Width
+    }
+}
+
+function Assert-AddressPlace($Ui, [string]$When) {
+    # 入力欄が枠の中にあり、左右の余白が小さく、そろっている（文字を読むだけでは、枠の外に置かれていても気づけない。M4-381）
+    $place = Get-AddressPlace $Ui
+    $limit = [int](12 * (Get-WindowDpi $Ui.Window) / 96)
+    $where = "余白 左 $($place.Left)・右 $($place.Right)・上 $($place.Top)・下 $($place.Bottom)、幅 $($place.Width)（枠 $($place.FrameWidth)）"
+    Assert-True ($place.Left -ge 0 -and $place.Right -ge 0 -and $place.Top -ge 0 -and $place.Bottom -ge 0) "${When}: 入力欄が枠の外へ出ている（$where）"
+    Assert-True ($place.Left -le $limit -and $place.Right -le $limit -and [math]::Abs($place.Left - $place.Right) -le 2) "${When}: 入力欄の左右の余白が広い・そろっていない（$where）"
+    return $place
+}
+
 function Invoke-AddressGroup {
-    Invoke-Group -Name 'ADDR' -Index -Ids @('ADDR-01', 'ADDR-02', 'ADDR-03', 'ADDR-04', 'ADDR-05', 'ADDR-06', 'ADDR-07') -Phases @({
+    Invoke-Group -Name 'ADDR' -Index -Ids @('ADDR-08', 'ADDR-01', 'ADDR-02', 'ADDR-03', 'ADDR-04', 'ADDR-05', 'ADDR-06', 'ADDR-07') -Phases @({
         param($s, $ws)
         $files = $ws.FilesDir
+        # 起動して最初のクリックで確かめる（入力欄の窓は、初めて見せるときに作る）ので、番号は後でも先に走らせる
+        Invoke-Step -Session $s -Id 'ADDR-08' -Item '#134 の 1・2' -What 'パンくずの空いた所のクリックで、入力欄が枠の中に出て、今のフォルダのパスが入り、全体を選ぶ（幅を変えても枠に付いていく。Esc でパンくずに戻る）' -Body {
+            $rect = Get-Rect $s.MainWindow
+            $ui = Start-AddressEdit $s
+            [void](Wait-Until -Message '入力欄にフォーカス' -Condition { (Get-FocusedHandle -Session $s) -eq $ui.Address })
+            $text = Get-ControlText -Handle $ui.Address
+            Assert-Equal $files $text 'クリックの後の入力欄'
+            # EM_GETSEL（下位のワードが始まり、上位のワードが終わり）
+            $selection = [MdxAppCheck.Win32]::Send($ui.Address, 0x00B0, [IntPtr]::Zero, [IntPtr]::Zero)
+            Assert-Equal "0-$($text.Length)" "$($selection -band 0xFFFF)-$(($selection -shr 16) -band 0xFFFF)" '選んだ範囲'
+            $first = Assert-AddressPlace $ui 'クリックの後'
+            [void](Save-Shot -Name 'edit')
+            try {
+                Set-WindowSize $s.MainWindow ($rect.Width - 120) $rect.Height
+                $narrow = Wait-Until -Message '幅を狭めると、入力欄が枠に付いていく' -Condition {
+                    $p = Get-AddressPlace $ui
+                    if ($p.FrameWidth -lt $first.FrameWidth -and $p.Left -eq $first.Left -and $p.Right -eq $first.Right) { $p } else { $null }
+                }
+            } finally {
+                Set-WindowSize $s.MainWindow $rect.Width $rect.Height
+                Start-Sleep -Milliseconds 400
+            }
+            $back = Assert-AddressPlace $ui '幅を戻した後'
+            Assert-Equal $first.Width $back.Width '幅を戻した後の入力欄の幅'
+            Send-PostedKey -Handle $ui.Address -Key Esc
+            [void](Wait-Until -Message 'Esc でパンくずに戻る' -Condition { -not [MdxAppCheck.Win32]::IsWindowVisible($ui.Address) -and [MdxAppCheck.Win32]::IsWindowVisible((Get-Ui $s).Breadcrumb) })
+            "入力欄「$text」・選択 0〜$($text.Length)・余白 左 $($first.Left) 右 $($first.Right) 上 $($first.Top) 下 $($first.Bottom)（DPI $(Get-WindowDpi $s.MainWindow)）、幅 $($first.Width) → 狭めて $($narrow.Width) → 戻して $($back.Width)、Esc でパンくず"
+        }
         Invoke-Step -Session $s -Id 'ADDR-01' -Item '最優先' -What 'ウィンドウの幅を狭めると、パンくずの先頭が「«」にまとまる（今のフォルダは残る）' -Body {
             $rect = Get-Rect $s.MainWindow
             $wide = @(Get-Crumbs $s | ForEach-Object { $_.Name })
