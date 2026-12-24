@@ -1419,6 +1419,9 @@ function Invoke-AddressGroup {
             $selection = [MdxAppCheck.Win32]::Send($ui.Address, 0x00B0, [IntPtr]::Zero, [IntPtr]::Zero)
             Assert-Equal "0-$($text.Length)" "$($selection -band 0xFFFF)-$(($selection -shr 16) -band 0xFFFF)" '選んだ範囲'
             $first = Assert-AddressPlace $ui 'クリックの後'
+            # 窓のほかの部品も、親の枠から左右へはみ出していない（両側に Anchor を付けた部品の崩れ。04 §1）
+            $outside = @(Find-OutsideChild -Parent $s.MainWindow)
+            Assert-True ($outside.Count -eq 0) "親の枠から左右へはみ出した部品がある: $((@($outside) | ForEach-Object { "$($_.Class)「$($_.Name)」左 $($_.Left)・右 $($_.Right)" }) -join '、')"
             [void](Save-Shot -Name 'edit')
             try {
                 Set-WindowSize $s.MainWindow ($rect.Width - 120) $rect.Height
@@ -1430,8 +1433,8 @@ function Invoke-AddressGroup {
                 Set-WindowSize $s.MainWindow $rect.Width $rect.Height
                 Start-Sleep -Milliseconds 400
             }
+            [void](Wait-Until -Message '幅を戻すと、入力欄の幅も戻る' -Condition { $p = Get-AddressPlace $ui; $p.FrameWidth -eq $first.FrameWidth -and $p.Width -eq $first.Width })
             $back = Assert-AddressPlace $ui '幅を戻した後'
-            Assert-Equal $first.Width $back.Width '幅を戻した後の入力欄の幅'
             Send-PostedKey -Handle $ui.Address -Key Esc
             [void](Wait-Until -Message 'Esc でパンくずに戻る' -Condition { -not [MdxAppCheck.Win32]::IsWindowVisible($ui.Address) -and [MdxAppCheck.Win32]::IsWindowVisible((Get-Ui $s).Breadcrumb) })
             "入力欄「$text」・選択 0〜$($text.Length)・余白 左 $($first.Left) 右 $($first.Right) 上 $($first.Top) 下 $($first.Bottom)（DPI $(Get-WindowDpi $s.MainWindow)）、幅 $($first.Width) → 狭めて $($narrow.Width) → 戻して $($back.Width)、Esc でパンくず"
