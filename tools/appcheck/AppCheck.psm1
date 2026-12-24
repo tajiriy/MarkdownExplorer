@@ -56,7 +56,7 @@ function Read-CSharpSource([string]$FileName) {
 
 Export-ModuleMember -Function @(
     'New-AppCheckWorkspace', 'Set-WorkspaceSetting', 'Start-AppCheck', 'Stop-AppCheck', 'Invoke-AppCheck', 'Invoke-SecondLaunch', 'Invoke-DiagnosticsLaunch', 'Assert-SafeToOpen', 'Get-CheckScreen',
-    'Get-AppWindow', 'Wait-AppWindow', 'Find-ChildWindow', 'Get-FocusedHandle',
+    'Get-AppWindow', 'Wait-AppWindow', 'Find-ChildWindow', 'Find-OutsideChild', 'Get-FocusedHandle',
     'Save-WindowImage', 'Save-ScreenImage',
     'Send-PostedClick', 'Send-PostedClickAtScreen', 'Send-RealClick', 'Send-RealDrag', 'Test-RealInputReady',
     'Set-AppForeground', 'Send-Keys', 'Send-PostedKey', 'Send-PostedChars', 'Send-WebViewChars',

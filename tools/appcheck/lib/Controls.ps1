@@ -54,6 +54,41 @@ function Get-MsaaInfo {
     return [MdxAppCheck.Acc]::Self((ConvertTo-Handle $Handle))
 }
 
+function Find-OutsideChild {
+    <#
+    .SYNOPSIS
+        Parent の子孫の窓のうち、親の窓から左右（-Vertical を付ければ上下も）へ Tolerance 画素より多くはみ出しているものを返す（Left・Right・Top・Bottom が、
+        はみ出した画素）。両側に Anchor を付けた部品の位置の崩れを探す（04 §1。M4-381）。部品の文字・フォーカス・選択は、はみ出していても正しく読めるので、
+        位置はこれで見る。隠している部品は、出すまで窓がないので、出してから呼ぶ。
+        上下のはみ出しは、スクロールする入れ物の中でふつうに起きるので、既定では見ない。一覧の見出し（SysHeader32。列が一覧より広いと、はみ出す）と、
+        WebView2 の中の窓は見ない。
+    #>
+    param([Parameter(Mandatory)]$Parent, [int]$Tolerance = 3, [switch]$Vertical)
+    Initialize-Msaa
+    foreach ($hwnd in [MdxAppCheck.Win32]::Descendants((ConvertTo-Handle $Parent))) {
+        $class = [MdxAppCheck.Win32]::ClassOf($hwnd)
+        if ($class -like 'Chrome_*' -or $class -like 'Intermediate D3D*' -or $class -like '*SysHeader32*') { continue }
+        $owner = [MdxAppCheck.Win32]::GetAncestor($hwnd, 1)
+        $child = New-Object MdxAppCheck.Win32+RECT
+        $frame = New-Object MdxAppCheck.Win32+RECT
+        if (-not [MdxAppCheck.Win32]::GetWindowRect($hwnd, [ref]$child) -or -not [MdxAppCheck.Win32]::GetWindowRect($owner, [ref]$frame)) { continue }
+        if ($child.Right -le $child.Left -or $child.Bottom -le $child.Top) { continue }
+        $left = $frame.Left - $child.Left
+        $right = $child.Right - $frame.Right
+        $top = $frame.Top - $child.Top
+        $bottom = $child.Bottom - $frame.Bottom
+        $outside = ($left -gt $Tolerance -or $right -gt $Tolerance)
+        if ($Vertical -and ($top -gt $Tolerance -or $bottom -gt $Tolerance)) { $outside = $true }
+        if (-not $outside) { continue }
+        $name = ''
+        try { $name = [MdxAppCheck.Acc]::Self($hwnd).Name } catch { }
+        [pscustomobject]@{
+            Handle = $hwnd; Class = $class; Name = $name; Text = [MdxAppCheck.Win32]::TitleOf($hwnd); Visible = [MdxAppCheck.Win32]::IsWindowVisible($hwnd)
+            Left = $left; Right = $right; Top = $top; Bottom = $bottom; ParentClass = [MdxAppCheck.Win32]::ClassOf($owner)
+        }
+    }
+}
+
 function Get-MsaaChildren {
     <#
     .SYNOPSIS
