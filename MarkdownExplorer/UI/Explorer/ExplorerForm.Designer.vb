@@ -252,8 +252,6 @@ Partial Class ExplorerForm
         'AddressTextBox
         '
         Me.AddressTextBox.AccessibleName = "アドレス"
-        Me.AddressTextBox.Anchor = CType(((System.Windows.Forms.AnchorStyles.Top Or System.Windows.Forms.AnchorStyles.Left) _
-            Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
         Me.AddressTextBox.BorderStyle = System.Windows.Forms.BorderStyle.None
         Me.AddressTextBox.Location = New System.Drawing.Point(4, 5)
         Me.AddressTextBox.Name = "AddressTextBox"

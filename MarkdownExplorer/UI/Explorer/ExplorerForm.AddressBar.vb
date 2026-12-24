@@ -302,9 +302,37 @@ Partial Public Class ExplorerForm
         ' ドライブの一覧では空にする（印は見せない。02 §5.7。M4-270）
         AddressTextBox.Text = AddressBaseFolder()
         BreadcrumbToolStrip.Visible = False
+        ' 見せる前に置く（前に見せたときの位置のまま、一瞬出ないように）
+        PlaceAddressTextBox()
         AddressTextBox.Visible = True
         AddressTextBox.Focus()
         AddressTextBox.SelectAll()
+    End Sub
+
+    ''' <summary>アドレスの入力欄の、枠からの左右の余白（96 DPI での値）。</summary>
+    Private Const AddressTextInset As Integer = 4
+
+    ''' <summary>
+    ''' アドレスの入力欄を、アドレスバーの枠の中に置く（左右に余白を取り、上下は中央。幅は枠に合わせる）。入力欄は Anchor で伸ばさず、ここで置く（04 §1。M4-381）。
+    ''' 左右の両側に Anchor を付けていた間は、拡大率が 100% でない環境で起動すると、入力欄が枠の左へ大きくはみ出して置かれ、クリックしてもパスが見えなかった
+    ''' （入力欄にはパスが入り、全体を選んでいた）。WinForms（.NET Framework）は、入れ物がデザイナの値より狭いときに中の部品の位置を覚え直すと、両側に
+    ''' Anchor を付けた部品の左の位置を「右の余白 − 幅」に書き換える。アドレスバーの枠は、両隣のツールバーが文字の大きさで広がる分だけ、デザイナの値より
+    ''' 狭くなるので、<c>InitializeComponent</c> の中でこれに当たっていた。
+    ''' </summary>
+    Private Sub PlaceAddressTextBox()
+        Dim inset As Integer = LogicalToDeviceUnits(AddressTextInset)
+        Dim area As Size = AddressBarPanel.ClientSize
+        AddressTextBox.SetBounds(inset, Math.Max(0, (area.Height - AddressTextBox.Height) \ 2), Math.Max(0, area.Width - inset * 2), AddressTextBox.Height)
+    End Sub
+
+    ''' <summary>
+    ''' アドレスバーの枠を並べ直す（枠の大きさが変わった・DPI が変わった・入力欄の高さがフォントで変わった）。入力している間は、入力欄を置き直す
+    ''' （隠している間は、次に見せるときに置く）。
+    ''' </summary>
+    Private Sub AddressBarPanel_Layout(sender As Object, e As LayoutEventArgs) Handles AddressBarPanel.Layout
+        ' フォームを作っている途中（InitializeComponent の中）にも来る
+        If AddressTextBox Is Nothing OrElse Not AddressTextBox.Visible Then Return
+        PlaceAddressTextBox()
     End Sub
 
     ''' <summary>
