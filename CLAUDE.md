@@ -155,13 +155,14 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 ```powershell
 .\release.ps1 -NotesFile release-notes-vX.Y.Z.md            # リリースを作成する
 .\release.ps1 -NotesFile release-notes-vX.Y.Z.md -DryRun     # zip の作成までを検証する（dist\ に残る）
-.\release.ps1 -NotesFile release-notes-vX.Y.Z.md -SkipPerformanceTests  # 性能テストだけを省略する（ユーザーが認めたときだけ。07 §1 の 312）
+.\release.ps1 -NotesFile release-notes-vX.Y.Z.md -SkipPerformanceTests  # 性能テストだけを省略する（下の「性能テストを省いてリリースするのは」。07 §1 の 312・494）
 ```
 
 - 前提: `main` ブランチにいて、作業ツリーがクリーンで、リモート `origin` が設定済みで、gh にログイン済みで、同じタグがないこと。`-DryRun` ではこれらを警告にとどめる。
 - 配布 zip（`dist\MarkdownExplorer-vX.Y.Z-win-x64.zip`）には、`MarkdownExplorer\bin\Release` の中身を pdb と XML ドキュメントを除いてすべて入れる。実行に必要なもの（NuGet の DLL、`runtimes\` のネイティブ DLL、`Assets\web` など）は出力フォルダにコピーされるように設定し、不要なものは出力しない。
 - zip の隣の `<zip の名前>.sha256`（`<16 進 64 文字>  <zip の名前>`）と `MarkdownExplorer-vX.Y.Z-win-x64.md`（`-NotesFile` の中身）は、社内の配布フォルダ（02 §11.5）に zip と一緒に置くためのもの。リリースに添え、DryRun では `dist\` に残す（07 §1 の 332）。
 - サードパーティの DLL や JS（Markdig、WebView2、highlight.js、Mermaid、KaTeX など）を同梱したら、リポジトリのルートの `THIRDPARTY-NOTICES.txt` にライセンス表記を追加する。`release.ps1` が zip に入れる（サードパーティの DLL があるのにこのファイルがなければ、リリースを中止する）。
+- 性能テストを省いてリリースするのは、次のどちらかのとき。(a) ユーザーが認めた。(b) 性能テストが時間の目標を超えて落ち、原因が、この PC でほかの作業（ほかの Claude のセッションのビルド・テストなど）と CPU を取り合っていることだと確かめられた。(b) のときは、ユーザーに聞かず、空くのを待って走らせ直すこともせずに、`-SkipPerformanceTests` で進める（2026-12-24 にユーザーが決めた:「待つ方が時間がもったいない」。07 §1 の 494）。(b) で確かめること: 落ちたのが性能テストの時間の目標だけ（機能のテストはすべて通す）、ほかの作業のビルド・テストのプロセスが動いている（`Get-CimInstance Win32_Process` のコマンドラインで見る。08 §6。止めない）、索引・検索を変えていないか、同じコード（版の番号を除く）で性能テストが通った回がある（要望の区切りの `.\build.ps1 Release` など）。どれかが当てはまらなければ、ユーザーに聞く。省いたことと、確かめた中身は、報告と 07 §4 の 7 に書く。
 - リリースの前の決まった手順: `-DryRun`（zip の作成までを通す）→ `malware-checker` で配布 zip とビルドの出力を確かめる → 本番（`release.ps1`）。部品を上げた要望では、リリースの前に、その版が nuget.org で非公開・非推奨になっていないかも見る（`malware-checker` が引く）。
 - リリースノートは日本語で、ツールを使う人向けに書く（ダウンロードと起動の手順、主な機能・変更点）。ルートに一時ファイル `release-notes-vX.Y.Z.md` を作って `-NotesFile` で渡す（.gitignore 済み）。
 - リリースを作ったら、06 §7 の終えた要望の節を `docs/06-tasks-archive.md` へ移す（06 §1。06 を今の要望だけにしておく）。
