@@ -38,13 +38,16 @@ Namespace FileSystem
         ''' path の中身を読んで並べる（M1-11）。UI スレッドから呼ばない（列挙は止まることがある）。
         ''' includeHidden が False なら、隠し・システムの項目を除く（標準エクスプローラの既定と同じ。切り替えは M1-21）。
         ''' 並び順は、フォルダが先で、名前の順（数字は数として比べる。<see cref="FolderSort"/>）。
+        ''' progress を渡すと、読むのに時間がかかるときに、途中の中身を知らせる（<see cref="ListingProgress"/>。M4-384）。
         ''' </summary>
-        Public Shared Function Load(enumerator As IDirectoryEnumerator, path As String, includeHidden As Boolean, cancellationToken As CancellationToken) As FolderContents
+        Public Shared Function Load(enumerator As IDirectoryEnumerator, path As String, includeHidden As Boolean, cancellationToken As CancellationToken,
+                                    Optional progress As ListingProgress = Nothing) As FolderContents
             If enumerator Is Nothing Then Throw New ArgumentNullException(NameOf(enumerator))
             Dim entries As New List(Of FileEntry)()
             For Each entry As FileEntry In enumerator.Enumerate(path, cancellationToken)
                 If Not includeHidden AndAlso (entry.IsHidden OrElse entry.IsSystem) Then Continue For
                 entries.Add(entry)
+                If progress IsNot Nothing Then progress.Offer(path, entries)
             Next
             cancellationToken.ThrowIfCancellationRequested()
             entries.Sort(FolderSort.CreateComparison(SortColumn.Name, False))
