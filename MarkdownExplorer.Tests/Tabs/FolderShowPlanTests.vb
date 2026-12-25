@@ -183,4 +183,13 @@ Public Class FolderShowPlanTests
         Assert.IsFalse(results.ShowsLoadingCount)
     End Sub
 
+    <TestMethod>
+    Public Sub LoadStartPlanListsProgressivelyOnlyForNewListing()
+        Assert.IsTrue(FolderShowPlan.ForLoadStart(refresh:=False, resultsAtStart:=False, paneIsActive:=True).ListsProgressively)
+        Assert.IsTrue(FolderShowPlan.ForLoadStart(refresh:=False, resultsAtStart:=True, paneIsActive:=False).ListsProgressively)
+        Assert.IsFalse(FolderShowPlan.ForLoadStart(refresh:=True, resultsAtStart:=False, paneIsActive:=True).ListsProgressively)
+        Assert.IsFalse(FolderShowPlan.ForLoadStart(False, False, True, restoresView:=True).ListsProgressively)
+        Assert.IsFalse(FolderShowPlan.ForLoadStart(False, False, True, reopensShownFolder:=True).ListsProgressively)
+    End Sub
+
 End Class

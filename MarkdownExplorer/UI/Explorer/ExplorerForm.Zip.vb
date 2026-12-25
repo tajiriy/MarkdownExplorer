@@ -220,7 +220,7 @@ Partial Public Class ExplorerForm
     ''' あれば確かめる）、zip を書く。作り終えたら索引に反映し、同じフォルダを表示していれば、作った zip を選んで名前の編集を始める。
     ''' </summary>
     Private Async Sub CompressSelection()
-        If IsDisposed Then Return
+        If IsDisposed OrElse RefuseWhileLoading(ActivePane) Then Return
         If FileOperationBusy() Then
             MessageLabel.PlainText = "ほかのファイル操作の途中なので、zip を作りませんでした"
             Return

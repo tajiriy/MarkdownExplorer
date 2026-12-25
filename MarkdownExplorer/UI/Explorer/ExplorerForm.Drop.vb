@@ -152,7 +152,8 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Function ListDropPlace(pane As ExplorerPane, point As Point, ByRef row As Integer) As DropPlace
         row = -1
-        If IsDisposed OrElse IsRenaming() OrElse FileOperationBusy() OrElse Not pane.TabShown Then Return Nothing
+        ' 読み込み中の一覧にも落とさない（02 §5.2）
+        If IsDisposed OrElse IsRenaming() OrElse FileOperationBusy() OrElse Not pane.TabShown OrElse (pane.ContentsIncomplete AndAlso Not pane.IsShowingResults) Then Return Nothing
         Dim hit As ListViewHitTestInfo = pane.List.HitTest(point)
         Dim index As Integer = If(hit.Item Is Nothing, -1, hit.Item.Index)
         If pane.IsShowingResults Then
@@ -199,7 +200,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Function BreadcrumbDropPlace(point As Point, ByRef button As ToolStripButton) As DropPlace
         button = Nothing
-        If IsDisposed OrElse IsRenaming() OrElse FileOperationBusy() OrElse Not ActivePane.TabShown Then Return Nothing
+        If IsDisposed OrElse IsRenaming() OrElse FileOperationBusy() OrElse Not ActivePane.TabShown OrElse ActivePane.ContentsIncomplete Then Return Nothing
         Dim item As ToolStripButton = TryCast(BreadcrumbToolStrip.GetItemAt(point), ToolStripButton)
         Dim path As String = If(item Is Nothing, Nothing, TryCast(item.Tag, String))
         If path Is Nothing OrElse IsZipVirtual(ActivePane, path, isFolder:=True) Then Return Nothing

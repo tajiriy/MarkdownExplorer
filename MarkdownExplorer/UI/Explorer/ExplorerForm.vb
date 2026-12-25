@@ -339,6 +339,12 @@ Public Class ExplorerForm
         ''' <summary>表示し終えたときに呼ぶ。</summary>
         Friend Property Loaded As Action
 
+        ''' <summary>そのフォルダに移ったときに呼ぶ（読んでいる途中の一覧で移ったら、そのとき。<see cref="Loaded"/> より先）。</summary>
+        Friend Property FirstShown As Action
+
+        ''' <summary>読んでいる途中の一覧でこのフォルダに移った（02 §5.2。M4-385。続き〔<see cref="Loaded"/>〕は、利用者が一覧を使った後に走る）。</summary>
+        Friend Property ShownPartially As Boolean
+
         ''' <summary>False（起動の引数）なら、zip の中のパスは見つからないパスと同じに扱う（M4-106）。</summary>
         Friend Property AllowArchive As Boolean = True
 
@@ -356,14 +362,20 @@ Public Class ExplorerForm
     ''' </summary>
     Private Async Sub LoadFolder(pane As ExplorerPane, request As FolderLoad)
         ' 読み込みは、始めたペインに出す（読み込んでいる間にアクティブなペインを替えても続ける。04 §3。M4-172）
-        Dim startPlan As FolderLoadStartPlan = FolderShowPlan.ForLoadStart(request.Refresh, pane.IsShowingResults, pane Is ActivePane)
+        Dim reopensShown As Boolean = pane.TabShown AndAlso Not pane.ContentsIncomplete AndAlso String.Equals(request.Path, pane.Contents.Path, StringComparison.OrdinalIgnoreCase)
+        Dim startPlan As FolderLoadStartPlan = FolderShowPlan.ForLoadStart(request.Refresh, pane.IsShowingResults, pane Is ActivePane,
+                                                                           restoresView:=request.RestoreView IsNot Nothing, reopensShownFolder:=reopensShown)
         If startPlan.BumpsNavigation Then BumpNavigation(pane)
         ' 名前を変えた・作った項目を選ぶのは、そのフォルダの読み直しだけ（ほかへ移ったら捨てる。M3-16・M3-17）
         If startPlan.ClearsSelectAfterReload Then pane.SelectAfterReload = Nothing
         ' 前のフォルダまでツリーを開いている途中なら、やめる（M4-161a）
         If startPlan.CancelsSidebarReveal Then CancelSidebarReveal()
         ' 読み直しは、利用者の移動の読み込みを取り消さない（F5・読み込みの続きの読み直しを除く。移動した先は新しく読まれる。B-EX-06）
-        If Not RefreshPolicy.MayStart(request.Refresh, request.Force, pane.LoadCancellation IsNot Nothing AndAlso Not pane.LoadIsRefresh) Then Return
+        If Not RefreshPolicy.MayStart(request.Refresh, request.Force, pane.LoadCancellation IsNot Nothing AndAlso Not pane.LoadIsRefresh) Then
+            ' 途中まで出しているフォルダは、読み終えた後に読み直す（M4-385）
+            If pane.ContentsIncomplete Then pane.ChangedWhileLoading = True
+            Return
+        End If
         pane.PendingHistoryIndex = request.HistoryIndex
         If pane.LoadCancellation IsNot Nothing Then pane.LoadCancellation.Cancel()
         Dim source As New CancellationTokenSource()
@@ -375,8 +387,15 @@ Public Class ExplorerForm
         Dim resultsAtStart As Boolean = pane.IsShowingResults
         Dim resultsGenerationAtStart As Integer = pane.ResultsGeneration
         If startPlan.ShowsLoadingCount Then ItemCountLabel.PlainText = "読み込み中…"
+        ' 利用者の移動で、時間がかかれば読めた分から出す（02 §5.2。M4-385）
+        Dim progressive As ProgressiveLoad = Nothing
+        If startPlan.ListsProgressively Then
+            progressive = New ProgressiveLoad With {.Pane = pane, .Request = request, .Cancellation = source.Token, .ResultsAtStart = resultsAtStart,
+                                                    .ResultsGenerationAtStart = resultsGenerationAtStart, .Watch = watch}
+        End If
         Try
-            Dim location As LoadedLocation = Await LoadLocationAsync(pane, request.Path, showHidden, source.Token, request.AllowArchive, allowDownload:=Not request.Automatic)
+            Dim location As LoadedLocation = Await LoadLocationAsync(pane, request.Path, showHidden, source.Token, request.AllowArchive, allowDownload:=Not request.Automatic,
+                                                                     listing:=If(progressive Is Nothing, Nothing, ListingProgressFor(progressive)))
             Dim contents As FolderContents = location.Contents
             ' 読み込めた（届いた）ので記録する（右クリックで OS 標準のメニューを出してよいか。04 §14。M3-28。zip の中なら、zip のあるフォルダ。ドライブの
             ' 一覧は場所ではないので記録しない。02 §5.7）
@@ -389,8 +408,18 @@ Public Class ExplorerForm
                 contents = Await SortAsync(contents, column, descending)
                 If source.IsCancellationRequested Then Return
             End If
+            ' 途中まで出していて、名前の編集中・右クリックメニューの間・マウスで操作している途中なら、終わってから全部を出す（一覧を入れ替えると、編集が消える・メニューの項目がずれる）
+            Do While progressive IsNot Nothing AndAlso progressive.Shown AndAlso (IsRenaming() OrElse _showingContextMenu OrElse IsPointerBusy(pane))
+                Await Task.Delay(200)
+                If source.IsCancellationRequested Then Return
+            Loop
             ' ここからは同期の処理。始めたペインに出す
-            ShowLoadedFolder(pane, request, location, contents, column, descending, resultsAtStart, resultsGenerationAtStart, watch)
+            If progressive IsNot Nothing Then progressive.Finished = True
+            If progressive IsNot Nothing AndAlso progressive.Shown Then
+                CompleteProgressiveLoad(progressive, contents, column, descending)
+            Else
+                ShowLoadedFolder(pane, request, location, contents, column, descending, resultsAtStart, resultsGenerationAtStart, watch)
+            End If
             ' 読んでいる間に隠し・システムの項目の表示を切り替えていたら、読み直す（切り替えたときに、読み込み中のほかのペインは読み直さない。
             ' 移る途中の読み込みを、前のフォルダの読み直しで消さないように。M4-176）
             If showHidden <> AppServices.Settings.Explorer.ShowHidden AndAlso pane.TabShown AndAlso Not pane.IsShowingResults AndAlso
@@ -401,6 +430,11 @@ Public Class ExplorerForm
                                    TypeOf ex Is IO.InvalidDataException
             ' 想定内（アクセス拒否・ない・切断・パスの形が不正・zip として読めない）。標準エクスプローラと同じく、前のフォルダの表示のまま知らせる
             If source.IsCancellationRequested Then Return
+            If progressive IsNot Nothing Then progressive.Finished = True
+            If progressive IsNot Nothing AndAlso progressive.Shown Then
+                ReportIncompleteLoad(progressive, LogLevel.Warning, ex)
+                Return
+            End If
             ' 読んでいる間に隠し・システムの項目の表示を切り替えていたら、残った前のフォルダの表示を読み直す（タブの切り替えで読み込めず、空の一覧を出す
             ' ときと、読み直しが失敗したときは読み直さない。M4-176 のタスクのレビュー。M4-183）
             Dim reloadShown As Boolean = showHidden <> AppServices.Settings.Explorer.ShowHidden AndAlso Not request.Refresh AndAlso pane.TabShown AndAlso
@@ -415,12 +449,20 @@ Public Class ExplorerForm
             If Not request.Refresh AndAlso String.IsNullOrEmpty(pane.Contents.Path) Then OpenFallbackFolder(pane, request.Path, ex)
             ' 表示中のフォルダが消えた（読み直しで見つからない）ときは、標準エクスプローラと同じく、残っている上のフォルダへ移る
             If request.Refresh AndAlso TypeOf ex Is IO.DirectoryNotFoundException Then NavigateToExistingAncestor(pane, request.Path)
-            If reloadShown AndAlso pane.LoadCancellation Is source AndAlso pane.TabShown AndAlso Not pane.IsShowingResults Then
+            ' 途中まで出していたフォルダからの移動に失敗したら、残った表示を読み直して全部を出す（M4-385）
+            Dim reloadIncomplete As Boolean = pane.ContentsIncomplete AndAlso Not String.Equals(request.Path, pane.Contents.Path, StringComparison.OrdinalIgnoreCase)
+            If reloadIncomplete AndAlso pane.IsShowingResults Then pane.FolderRefreshPending = True
+            If (reloadShown OrElse reloadIncomplete) AndAlso pane.LoadCancellation Is source AndAlso pane.TabShown AndAlso Not pane.IsShowingResults Then
                 LoadFolder(pane, New FolderLoad(pane.Contents.Path) With {.Refresh = True, .Force = True})
             End If
         Catch ex As Exception
             ' 想定外。記録して知らせ、「読み込み中」のままにしない（利用者の操作なので、アプリは止めない）
             If source.IsCancellationRequested Then Return
+            If progressive IsNot Nothing Then progressive.Finished = True
+            If progressive IsNot Nothing AndAlso progressive.Shown Then
+                ReportIncompleteLoad(progressive, LogLevel.Error, ex)
+                Return
+            End If
             AppServices.Log.Write(LogLevel.Error, "フォルダを開く途中で想定外のエラー: " & request.Path, ex)
             ShowError(pane, request.Path, ex)
             ' 出し直している途中なら、空のまま残さない（M4-184）
@@ -429,6 +471,7 @@ Public Class ExplorerForm
             If pane.LoadCancellation Is source Then
                 pane.LoadCancellation = Nothing
                 pane.PendingHistoryIndex = -1
+                If pane.ContentsIncomplete Then EndAbandonedIncompleteLoad(pane)
             End If
             source.Dispose()
         End Try
@@ -436,11 +479,14 @@ Public Class ExplorerForm
 
     ''' <summary>
     ''' 読み込んだ場所をペイン pane に出す（<see cref="LoadFolder"/> の続き。pane は読み込みを始めたペイン。ウィンドウに 1 つの表示は、アクティブなペインの
-    ''' ときだけ書く。04 §3。M4-172）。
+    ''' ときだけ書く。04 §3。M4-172）。partialList なら contents は読んでいる途中のもので、読み終えてからする処理（<see cref="FinishShownFolder"/>）は
+    ''' <see cref="CompleteProgressiveLoad"/> がする（M4-385）。
     ''' </summary>
     Private Sub ShowLoadedFolder(pane As ExplorerPane, request As FolderLoad, location As LoadedLocation, contents As FolderContents, column As SortColumn,
-                                 descending As Boolean, resultsAtStart As Boolean, resultsGenerationAtStart As Integer, watch As Stopwatch)
-        Dim leavingName As String = pane.FocusedEntryName()
+                                 descending As Boolean, resultsAtStart As Boolean, resultsGenerationAtStart As Integer, watch As Stopwatch,
+                                 Optional partialList As Boolean = False)
+        ' 読み込み中の一覧から移るときは、選ぶはずで読めていなかった項目を、離れた項目とする（M4-385）
+        Dim leavingName As String = If(pane.FocusedEntryName(), pane.SelectWhenLoaded)
         Dim samePath As Boolean = String.Equals(request.Path, pane.Contents.Path, StringComparison.OrdinalIgnoreCase)
         ' タブの表示を出し終えていたか（出し直している途中〔一覧は空〕に移ったなら、離れる表示はない。M4-184）
         Dim wasShown As Boolean = pane.TabShown
@@ -482,10 +528,15 @@ Public Class ExplorerForm
             pane.HeaderNote = Nothing
             UpdateTabTitle(pane)
         End If
+        If partialList Then
+            ' 読み込み中の印（ペインの見出し。このペインへのペイン間のコピー・移動も止まる）
+            pane.ContentsIncomplete = True
+            pane.HeaderNote = LoadingNote
+            UpdateTabTitle(pane)
+            ShowLoadingProgress(pane)
+        End If
         ' ドライブの一覧（印の場所）は、フォルダとして扱わない（右クリックメニューの空打ち・利用の記録・索引の補正・変更の監視をしない。02 §5.7。M4-270）
         Dim driveList As Boolean = DriveListLocation.IsPath(request.Path)
-        ' 最初の右クリックを速くするため、起動後に 1 回だけ、右クリックメニューを裏で作っておく（M3-24。zip の中には OS 標準のメニューを出さない）
-        If pane.Archive Is Nothing AndAlso Not driveList Then WarmUpContextMenu(contents)
         Select Case plan.History
             Case FolderHistoryUpdate.FromShown
                 UpdateHistory(pane, request.Path, request.HistoryIndex, leavingName, leavingView, keepResults)
@@ -516,17 +567,16 @@ Public Class ExplorerForm
             ' 選ぶ項目を渡されなければ、同じフォルダを開き直したときはフォーカスのあった項目を、上のフォルダへ移ったときは来た道のフォルダを選んで、
             ' 見える位置へ動かす（上へ・戻るは、呼び出し元が名前を渡す）
             ' 選ぶ項目がなければ、先頭の行を見える位置にする（前のフォルダのスクロール位置を残さない。B-EX-04）
-            If Not pane.SelectEntry(If(request.SelectName, If(plan.SelectsLeavingName, leavingName, cameFrom))) AndAlso pane.RowCount > 0 Then pane.List.EnsureVisible(0)
+            Dim selectName As String = If(request.SelectName, If(plan.SelectsLeavingName, leavingName, cameFrom))
+            If Not pane.SelectEntry(selectName) AndAlso pane.RowCount > 0 Then
+                pane.List.EnsureVisible(0)
+                ' まだ読めていないかもしれないので、出たときに選ぶ
+                If partialList Then pane.SelectWhenLoaded = selectName
+            End If
         End If
         UpdateNavigationButtons(pane)
         ' サイドバーのツリーを、表示したフォルダまで開く（設定で ON のとき。検索結果・候補・zip の中では開かない。アクティブなペインだけ。02 §4.1。M4-161a）
         If plan.MayRevealInSidebar AndAlso pane.Archive Is Nothing AndAlso Not pane.IsShowingResults AndAlso pane Is ActivePane Then RevealInSidebarTree(request.Path)
-        ' 表示したフォルダの直下を、索引にも反映する（閲覧時補正。02 §2.5、M1-59。サービスが裏で列挙し直して当てるので、待たない。zip の中は索引の外）
-        Dim service As IndexService = AppServices.Index
-        If service IsNot Nothing AndAlso pane.Archive Is Nothing AndAlso Not driveList Then
-            ' 結果は待たない（補正は例外を投げず、失敗はサービスが記録する）
-            Dim ignored As Task = service.CorrectFolderAsync(request.Path)
-        End If
         If driveList Then
             ' ドライブの一覧は見張らない（前のフォルダの監視をやめる）
             StopWatching(pane)
@@ -538,20 +588,44 @@ Public Class ExplorerForm
             End If
         End If
         If pane.PendingNotice IsNot Nothing Then
-            ' アクティブでないペインの知らせは、アクティブにしたときに出す（M4-172）
-            If pane Is ActivePane Then
-                MessageLabel.PlainText = pane.PendingNotice
-                pane.PendingNotice = Nothing
-            End If
+            ShowPendingNotice(pane)
         ElseIf enteredZip AndAlso Not keepResults AndAlso pane.ArchiveCatalog IsNot Nothing AndAlso pane.ArchiveCatalog.UnlistedCount > 0 AndAlso pane Is ActivePane Then
             ' 一覧に出さない項目があれば、zip に入ったときに知らせる（02 §5.6）
             MessageLabel.PlainText = String.Format("{0:N0} 個の項目は一覧に出していません（名前が Windows で使えない・重なっている）", pane.ArchiveCatalog.UnlistedCount)
         End If
         ' 並べ替えている間に列見出しがクリックされていたら、その順に並べ直す（ドライブの一覧は、行を作るときに並べている）
         If Not driveList AndAlso (column <> pane.SortBy OrElse descending <> pane.SortDescending) Then ResortCurrent(pane)
+        If request.FirstShown IsNot Nothing Then request.FirstShown.Invoke()
+        If Not partialList Then FinishShownFolder(pane, request, contents, watch)
+    End Sub
+
+    ''' <summary>pane の、出し終えたときの知らせを出す（アクティブでないペインの知らせは、アクティブにしたときに出す。M4-172）。</summary>
+    Private Sub ShowPendingNotice(pane As ExplorerPane)
+        If pane.PendingNotice Is Nothing OrElse pane IsNot ActivePane Then Return
+        MessageLabel.PlainText = pane.PendingNotice
+        pane.PendingNotice = Nothing
+    End Sub
+
+    ''' <summary>
+    ''' フォルダの全部を一覧に出し終えたときの、最後の処理（<see cref="ShowLoadedFolder"/> と、途中まで出していたときの
+    ''' <see cref="CompleteProgressiveLoad"/>）。logNote は記録に添える。
+    ''' </summary>
+    Private Sub FinishShownFolder(pane As ExplorerPane, request As FolderLoad, contents As FolderContents, watch As Stopwatch, Optional logNote As String = "")
+        ' zip の中とドライブの一覧は、フォルダではない
+        If pane.Archive Is Nothing AndAlso Not DriveListLocation.IsPath(request.Path) Then
+            ' 最初の右クリックを速くするため、起動後に 1 回だけ、右クリックメニューを裏で作っておく（M3-24。zip の中には OS 標準のメニューを出さない）
+            WarmUpContextMenu(contents)
+            ' 表示したフォルダの直下を、索引にも反映する（閲覧時補正。02 §2.5、M1-59。サービスが裏で列挙し直して当てるので、待たない。zip の中は索引の外）
+            Dim service As IndexService = AppServices.Index
+            If service IsNot Nothing Then
+                ' 結果は待たない（補正は例外を投げず、失敗はサービスが記録する）
+                Dim ignored As Task = service.CorrectFolderAsync(request.Path)
+            End If
+        End If
         ' 01 §7.1 の「フォルダ表示」の測り方（移動の操作 → 一覧に全項目が並ぶ）に合わせて、描き終えるまでを測る
         pane.List.Update()
-        AppServices.Log.Write(LogLevel.Debug, String.Format("フォルダを表示した: {0}、{1:N0} 件、{2:F0} ms", request.Path, contents.Entries.Count, watch.Elapsed.TotalMilliseconds))
+        AppServices.Log.Write(LogLevel.Debug, String.Format("フォルダを表示した: {0}、{1:N0} 件、{2:F0} ms{3}", request.Path, contents.Entries.Count,
+                                                            watch.Elapsed.TotalMilliseconds, logNote))
         If request.Loaded IsNot Nothing Then request.Loaded.Invoke()
     End Sub
 
@@ -874,6 +948,8 @@ Public Class ExplorerForm
             Next
         End If
         pane.Contents = contents
+        If pane.ContentsIncomplete Then ClearLoadingNotice()
+        pane.ClearIncomplete()
         ' ドライブの一覧（印の場所）なら、行を作る（02 §5.7。M4-270。検索結果を出したままなら、検索結果をやめたときに作り直す）
         pane.DriveRows = If(DriveListLocation.IsPath(contents.Path), BuildDriveRows(pane), Nothing)
         ' 題はフォルダの名前（ドライブの直下・共有の根はパス）とアプリの名前・版（03 §4。M4-29）

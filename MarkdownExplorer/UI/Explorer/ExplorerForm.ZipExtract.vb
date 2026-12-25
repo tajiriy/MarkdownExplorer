@@ -21,7 +21,7 @@ Partial Public Class ExplorerForm
     ''' 表示していれば、作ったフォルダを選ぶ。
     ''' </summary>
     Private Async Sub ExtractAll(zipPath As String)
-        If IsDisposed OrElse String.IsNullOrEmpty(zipPath) Then Return
+        If IsDisposed OrElse String.IsNullOrEmpty(zipPath) OrElse RefuseWhileLoading(ActivePane) Then Return
         If FileOperationBusy() Then
             MessageLabel.PlainText = "ほかのファイル操作の途中なので、展開しませんでした"
             Return

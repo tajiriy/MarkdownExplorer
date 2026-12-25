@@ -364,6 +364,9 @@ Partial Public Class ExplorerForm
                 ' 読み直しの最中に届いた知らせ。印を立て直してタイマーを始め直し、終わった後にもう一度読む
                 pane.RefreshPending = True
                 If Not WatchRefreshTimer.Enabled Then WatchRefreshTimer.Start()
+            Case WatcherRefreshAction.Skip
+                ' 途中まで出しているフォルダは、読み終えた後に読み直す（M4-385）
+                If pane.ContentsIncomplete Then pane.ChangedWhileLoading = True
             Case WatcherRefreshAction.Load
                 LoadFolder(pane, New FolderLoad(pane.Contents.Path) With {.Refresh = True, .Automatic = True})
         End Select

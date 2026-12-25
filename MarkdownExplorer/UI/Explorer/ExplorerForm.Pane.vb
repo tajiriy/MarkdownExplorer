@@ -143,6 +143,28 @@ Partial Public Class ExplorerForm
         ''' <summary>読み込み中のものが、表示中のフォルダの読み直し（F5・監視・ファイル操作の後など）か（利用者の移動でない。M4-217）。</summary>
         Friend LoadIsRefresh As Boolean
 
+        ''' <summary>一覧（Contents）が、読んでいる途中のもの（時間のかかるフォルダ。02 §5.2。M4-385）。</summary>
+        Friend ContentsIncomplete As Boolean
+
+        ''' <summary>途中まで出している間に、変更の知らせか読み直しの頼みがあった（読み終えた後に読み直す）。</summary>
+        Friend ChangedWhileLoading As Boolean
+
+        ''' <summary>移ったときに選ぶ項目が、まだ読めていない（出たときに選ぶ。なければ Nothing）。</summary>
+        Friend SelectWhenLoaded As String
+
+        ''' <summary>出している検索結果が、読み込み中の一覧から作ったもの（読み終えたら探し直す。M4-385）。</summary>
+        Friend ResultsFromPartialListing As Boolean
+
+        ''' <summary>一覧のマウスのボタンを最後に押してからの時間（押していなければ Nothing。途中まで出している一覧の行を動かすかを決める）。</summary>
+        Friend SinceMouseDown As Stopwatch
+
+        ''' <summary>途中まで出している状態を終える（全部を出した・別の中身に替えた・読み切れなかった）。</summary>
+        Friend Sub ClearIncomplete()
+            ContentsIncomplete = False
+            ChangedWhileLoading = False
+            SelectWhenLoaded = Nothing
+        End Sub
+
         ' PendingHistoryIndex は、戻る／進むで読み込んでいる先の位置（続けて押したときに、その先から数えるため。読み込んでいなければ -1。履歴はタブのペインごとの状態〔PaneTab〕が持つ）
         Friend PendingHistoryIndex As Integer = -1
 
@@ -364,14 +386,20 @@ Partial Public Class ExplorerForm
             If IsShowingResults Then Return
             Dim topIndex As Integer = -1
             Dim focusedIndex As Integer = -1
-            ' すべて選んでいたなら、1 回のメッセージで選び直す（1 件ずつ選ぶと、大きなフォルダで選択の変更の知らせが件数だけ起きる。B-EX-12 (h)。M4-327）
+            ' すべて選んでいたなら、1 回のメッセージで選び直す（1 件ずつ選ぶと、大きなフォルダで選択の変更の知らせが件数だけ起きる。B-EX-12 (h)。M4-327）。
+            ' 半分より多く選んでいたら、すべて選んでから、選んでいなかった行だけを外す（読み足して行が増えたときも、知らせを少なくする。M4-385）
             Dim allSelected As Boolean = RowCount > 0 AndAlso state.SelectedNames.Count >= RowCount
-            If allSelected Then NativeMethods.SetListViewSelection(List.Handle, -1, True)
+            Dim mostSelected As Boolean = RowCount > 0 AndAlso state.SelectedNames.Count > RowCount \ 2
+            If mostSelected Then NativeMethods.SetListViewSelection(List.Handle, -1, True)
             List.BeginUpdate()
             Try
                 For index As Integer = 0 To RowCount - 1
                     Dim name As String = RowKeyAt(index)
-                    If Not allSelected AndAlso state.SelectedNames.Contains(name) Then List.SelectedIndices.Add(index)
+                    If mostSelected Then
+                        If Not allSelected AndAlso Not state.SelectedNames.Contains(name) Then NativeMethods.SetListViewSelection(List.Handle, index, False)
+                    ElseIf state.SelectedNames.Contains(name) Then
+                        List.SelectedIndices.Add(index)
+                    End If
                     If String.Equals(name, state.FocusedName, StringComparison.OrdinalIgnoreCase) Then focusedIndex = index
                     If String.Equals(name, state.TopName, StringComparison.OrdinalIgnoreCase) Then topIndex = index
                 Next

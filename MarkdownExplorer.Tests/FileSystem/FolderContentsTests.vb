@@ -74,6 +74,42 @@ Public Class FolderContentsTests
         End Using
     End Sub
 
+    ''' <summary>
+    ''' 時間のかかる読み込みは、途中の中身を知らせる（M4-384）。最初は <see cref="ListingProgress.FirstDelay"/> の後、次は <see cref="ListingProgress.Interval"/> の後。
+    ''' 知らせる中身は、そこまでに読んだ項目を名前の順に並べたもので、後の項目の読み込みで変わらない。隠しの項目は数えない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ReportsPartialContentsWhileSlow()
+        Dim enumerator As New FakeDirectoryEnumerator()
+        enumerator.AddFile("C:\r\e.md", 1).AddFile("C:\r\hidden.md", 1, FileAttributes.Hidden).AddFolder("C:\r\z").AddFile("C:\r\b.md", 1).
+            AddFile("C:\r\a.md", 1).AddFile("C:\r\c.md", 1)
+        ' 項目を読むたび（隠しを除く 5 回）の時刻（ミリ秒）。知らせた回は、並べ終えた時刻をもう 1 回読む
+        Dim times As New Queue(Of Integer)({100, 300, 300, 800, 1299, 1300, 1300})
+        Dim reports As New List(Of FolderContents)()
+        Dim progress As New ListingProgress(Sub(partialContents) reports.Add(partialContents), Function() TimeSpan.FromMilliseconds(times.Dequeue()))
+        Dim contents As FolderContents = FolderContents.Load(enumerator, "C:\r", False, CancellationToken.None, progress)
+        Assert.AreEqual(2, reports.Count)
+        CollectionAssert.AreEqual({"z", "e.md"}, reports(0).Entries.Select(Function(entry) entry.Name).ToArray())
+        CollectionAssert.AreEqual({"z", "a.md", "b.md", "c.md", "e.md"}, reports(1).Entries.Select(Function(entry) entry.Name).ToArray())
+        Assert.AreEqual("C:\r", reports(0).Path)
+        CollectionAssert.AreEqual({"z", "a.md", "b.md", "c.md", "e.md"}, contents.Entries.Select(Function(entry) entry.Name).ToArray())
+        Assert.AreEqual(0, times.Count)
+    End Sub
+
+    ''' <summary>並べ直すのに時間がかかるときは、次に知らせるまでの間を、かかった時間の 10 倍にする（M4-384）。</summary>
+    <TestMethod>
+    Public Sub WidensReportIntervalWhenReportingIsCostly()
+        Dim enumerator As New FakeDirectoryEnumerator()
+        enumerator.AddFile("C:\r\a.md", 1).AddFile("C:\r\b.md", 1).AddFile("C:\r\c.md", 1)
+        ' 1 件目で知らせる（300 → 800。かかった 500 ms の 10 倍の 5 秒を空けて、次は 5800）
+        Dim times As New Queue(Of Integer)({300, 800, 5799, 5800, 5800})
+        Dim counts As New List(Of Integer)()
+        Dim progress As New ListingProgress(Sub(partialContents) counts.Add(partialContents.Entries.Count), Function() TimeSpan.FromMilliseconds(times.Dequeue()))
+        FolderContents.Load(enumerator, "C:\r", False, CancellationToken.None, progress)
+        CollectionAssert.AreEqual({1, 3}, counts)
+        Assert.AreEqual(0, times.Count)
+    End Sub
+
     ''' <summary>名前を変え終えた後の差し替え（M4-102）: 位置・属性・大きさ・更新日時はそのまま。大文字小文字を区別せずに探し、なければ Nothing。元は変えない。</summary>
     <TestMethod>
     Public Sub WithRenamedKeepsPositionAndAttributes()

@@ -509,6 +509,8 @@ Partial Public Class ExplorerForm
         Dim listing As FolderContents = If(options.ScopeChildrenOnly AndAlso options.ScopePath IsNot Nothing, pane.Contents, Nothing)
         Dim watch As Stopwatch = Stopwatch.StartNew()
         Dim started As Task(Of SearchPresentation) = Nothing
+        Dim fromPartialListing As Boolean = False
+        Dim listingIncomplete As Boolean = pane.ContentsIncomplete
         _searchPending = True
         Try
             ' 始めるところも Try の中に置く（Async Sub の例外は、受け取り手がなくアプリを落とすため）。表示用の行は、検索と同じ読み取りのロックの中で作る
@@ -520,6 +522,7 @@ Partial Public Class ExplorerForm
                                            ' 直下で、フォルダが索引の対象外: 読み込み済みの一覧から作った一時の名前索引で、同じ検索をする（「対象外」とは知らせない。M4-04）
                                            Dim local As NameIndex = ListingIndexFor(listing, index.Normalizer)
                                            If local IsNot Nothing Then
+                                               fromPartialListing = listingIncomplete
                                                Dim localResult As NameSearchResult = NameSearcher.Search(local, query, options)
                                                Return New SearchPresentation(SearchResultRows.Create(local, localResult, query, options.QuickAccess, fullPathMode:=options.FullPath),
                                                                              localResult.TotalCount, ScopeCoverage.Indexed)
@@ -533,6 +536,15 @@ Partial Public Class ExplorerForm
             If IsDisposed OrElse Not runner.IsCurrent(started) Then Return
             _searchPending = False
             ShowResults(pane, presentation, watch, text, options.QuickAccess Is Nothing)
+            If fromPartialListing Then
+                pane.ResultsFromPartialListing = True
+                If Not pane.ContentsIncomplete Then
+                    ' 検索している間に読み終えた
+                    SearchPartialResultsAgain(pane)
+                ElseIf pane Is ActivePane Then
+                    MessageLabel.PlainText = PartialSearchNotice
+                End If
+            End If
         Catch ex As OperationCanceledException
             ' 次の入力で取り消した（次の検索が待ちの印を引き継ぐ）
         Catch ex As ObjectDisposedException When _searchStopped OrElse IsDisposed
@@ -586,6 +598,7 @@ Partial Public Class ExplorerForm
     ''' ステータスバーに出す。フォーカスは検索ボックスのまま（続けて入力できる）。inZip（zip の中で探した結果。M4-112）なら、索引の知らせは出さない。
     ''' </summary>
     Private Sub ShowResults(pane As ExplorerPane, presentation As SearchPresentation, watch As Stopwatch, query As String, withoutQuickAccess As Boolean, Optional inZip As Boolean = False)
+        pane.ResultsFromPartialListing = False
         Dim notices As New List(Of SearchResultRow)()
         Dim notice As String = If(inZip, Nothing, If(NoRootsNotice(), If(DriveListScopeNotice(pane, query), ScopeNotice(presentation.Coverage))))
         ' 範囲が索引の対象外・一部だけが対象なら、結果の上に知らせの行を出す（「該当なし」と区別できるように。02 §3.3）

@@ -108,11 +108,11 @@ Partial Public Class ExplorerForm
     ''' <exception cref="IO.IOException">時間内に読めない（場所が応答しない）・読めない。</exception>
     ''' <exception cref="IO.InvalidDataException">zip として読めない。</exception>
     Private Async Function LoadLocationAsync(pane As ExplorerPane, path As String, showHidden As Boolean, token As CancellationToken, allowArchive As Boolean,
-                                             allowDownload As Boolean) As Task(Of LoadedLocation)
+                                             allowDownload As Boolean, Optional listing As ListingProgress = Nothing) As Task(Of LoadedLocation)
         ' ドライブの一覧（印の場所）は読まない（行はフォームが覚えたドライブから作る。02 §5.7。M4-270）
         If DriveListLocation.IsPath(path) Then Return New LoadedLocation(New FolderContents(DriveListLocation.Path, New List(Of FileEntry)()), Nothing, Nothing)
         If ArchivePath.ZipCandidates(path).Count = 0 Then
-            Dim contents As FolderContents = Await Task.Run(Function() FolderContents.Load(_enumerator, path, showHidden, token))
+            Dim contents As FolderContents = Await Task.Run(Function() FolderContents.Load(_enumerator, path, showHidden, token, listing))
             Return New LoadedLocation(contents, Nothing, Nothing)
         End If
         ' クラウドのみの zip を読む前の知らせ（作業のスレッドから、UI スレッドへ渡す。読み込みを始めたペインの件数の所に出す。M4-172 のレビュー）
