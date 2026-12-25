@@ -152,6 +152,9 @@ Partial Public Class ExplorerForm
         ''' <summary>移ったときに選ぶ項目が、まだ読めていない（出たときに選ぶ。なければ Nothing）。</summary>
         Friend SelectWhenLoaded As String
 
+        ''' <summary>出している検索結果が、読み込み中の一覧から作ったもの（読み終えたら探し直す。M4-385）。</summary>
+        Friend ResultsFromPartialListing As Boolean
+
         ''' <summary>一覧のマウスのボタンを最後に押してからの時間（押していなければ Nothing。途中まで出している一覧の行を動かすかを決める）。</summary>
         Friend SinceMouseDown As Stopwatch
 

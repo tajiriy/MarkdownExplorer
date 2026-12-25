@@ -227,7 +227,8 @@ Partial Public Class ExplorerForm
     Private Sub SavePaneView(pane As ExplorerPane)
         ' 検索結果・候補の表示を作り直すのを待っている（アクティブでない間に、行を手放した表示へ戻った）なら、履歴の今の項目はそのまま（M4-172 のレビュー）
         If pane.TabShown AndAlso pane.PendingSearchView Is Nothing Then
-            PaneTabOf(pane).SaveView(CaptureSearchView(pane), pane.IsShowingResults, pane.FocusedEntryName())
+            ' 読み込み中で、選ぶはずの項目がまだ出ていなければ、その名前を残す（M4-385）
+            PaneTabOf(pane).SaveView(CaptureSearchView(pane), pane.IsShowingResults, If(pane.FocusedEntryName(), pane.SelectWhenLoaded))
         End If
     End Sub
 
@@ -282,17 +283,18 @@ Partial Public Class ExplorerForm
         Dim request As New FolderLoad(entry.Path) With {.HistoryIndex = pane.History.Index, .SelectName = entry.FocusedName, .RestoreView = entry.SearchView, .TabSwitch = Not firstLoad,
                                .Usage = If(firstLoad, pane.StartUsage, NavigationSource.None), .AllowArchive = Not firstLoad OrElse pane.StartAllowArchive,
                                .Failed = Sub(ex) If tab Is CurrentTab Then ShowUnreachableTab(active, entry, searchAgain, saved, place)}
+        ' 後ろに開いたときの利用は、出して読み込めてから数える（M4-20・M4-25。読み込み中の一覧で出したら、そのとき。M4-385）
+        request.FirstShown = Sub()
+                                 If tab IsNot CurrentTab OrElse pane.PendingUsage = NavigationSource.None Then Return
+                                 NoteNavigation(active, entry.Path, pane.PendingUsage)
+                                 pane.PendingUsage = NavigationSource.None
+                             End Sub
         request.Loaded = Sub()
                                If tab IsNot CurrentTab Then Return
-                               ' 後ろに開いたときの利用は、出して読み込めてから数える（M4-20・M4-25）
-                               If pane.PendingUsage <> NavigationSource.None Then
-                                   NoteNavigation(active, entry.Path, pane.PendingUsage)
-                                   pane.PendingUsage = NavigationSource.None
-                               End If
                                ' 検索バーとフォーカスはアクティブなペインのもの（読み込んでいる間にほかのペインをアクティブにしたら、検索し直すのは
                                ' アクティブにしたとき。M4-172 のレビュー）
-                               ' 途中の一覧で出した後は、その間に利用者が打ち替えた検索の入力と、移したフォーカスを戻さない（M4-385）
-                               If searchAgain AndAlso (active IsNot ActivePane OrElse Not request.ShownPartially OrElse SearchBox.Text = saved.Query) Then SearchAgainAfterShown(active, saved)
+                               If searchAgain Then SearchAgainAfterLoad(active, request, saved)
+                               ' 途中の一覧で出した後は、その間に利用者が移したフォーカスを戻さない（M4-385）
                                If active Is ActivePane AndAlso Not request.ShownPartially Then RestoreFocus(active, place)
                            End Sub
         LoadFolder(active, request)

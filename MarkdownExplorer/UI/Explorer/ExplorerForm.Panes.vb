@@ -448,7 +448,10 @@ Partial Public Class ExplorerForm
         paneTab.SearchAgain = False
         ' 出し終えるまで一覧を空にし、見出しは行き先の名前と「（読み込み中）」にする（前の表示を残さない。M4-184）
         BlankPane(pane)
-        LoadFolder(pane, New FolderLoad(entry.Path) With {.HistoryIndex = paneTab.History.Index, .SelectName = entry.FocusedName, .RestoreView = entry.SearchView, .TabSwitch = True, .Loaded = Sub() If searchAgain AndAlso tab Is CurrentTab Then SearchAgainAfterShown(pane, saved), .Failed = Sub(ex) If tab Is CurrentTab Then ShowUnreachableTab(pane, entry, searchAgain, saved, TabFocus.List)})
+        Dim request As New FolderLoad(entry.Path) With {.HistoryIndex = paneTab.History.Index, .SelectName = entry.FocusedName, .RestoreView = entry.SearchView, .TabSwitch = True,
+                                                        .Failed = Sub(ex) If tab Is CurrentTab Then ShowUnreachableTab(pane, entry, searchAgain, saved, TabFocus.List)}
+        request.Loaded = Sub() If searchAgain AndAlso tab Is CurrentTab Then SearchAgainAfterLoad(pane, request, saved)
+        LoadFolder(pane, request)
     End Sub
 
     ' ---- 起動と新しいウィンドウ（M4-174） ----

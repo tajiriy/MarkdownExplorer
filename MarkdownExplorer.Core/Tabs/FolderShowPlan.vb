@@ -3,7 +3,10 @@
     ''' <summary>フォルダの読み込みを始めるときの、移り方の種類からのする・しないの決め（<see cref="FolderShowPlan.ForLoadStart"/>。M4-352）。</summary>
     Public NotInheritable Class FolderLoadStartPlan
 
-        Friend Sub New(refresh As Boolean, resultsAtStart As Boolean, paneIsActive As Boolean)
+        Friend Sub New(refresh As Boolean, resultsAtStart As Boolean, paneIsActive As Boolean, restoresView As Boolean, reopensShownFolder As Boolean)
+            ' 時間のかかるフォルダを読めた分から出すのは、移動だけ。履歴の検索結果へ戻るときは読み終えてから。全部出ている今のフォルダを開き直すときは、
+            ' 途中の一覧に減らさない（02 §5.2。M4-385）
+            ListsProgressively = Not refresh AndAlso Not restoresView AndAlso Not reopensShownFolder
             ' 読み直しでなければ（移動）: 移動の版を進め、名前を変えた・作った項目を選ぶ印を捨て、サイドバーのツリーを開く途中の動きをやめる（アクティブなペイン）
             BumpsNavigation = Not refresh
             ClearsSelectAfterReload = Not refresh
@@ -23,6 +26,9 @@
 
         ''' <summary>件数のところに「読み込み中…」と出す。</summary>
         Public ReadOnly Property ShowsLoadingCount As Boolean
+
+        ''' <summary>読むのに時間がかかれば、読めた分から一覧に出す。</summary>
+        Public ReadOnly Property ListsProgressively As Boolean
 
     End Class
 
@@ -89,9 +95,13 @@
         Private Sub New()
         End Sub
 
-        ''' <summary>読み込みを始めるときのする・しないを決める（paneIsActive はアクティブなペインか）。</summary>
-        Public Shared Function ForLoadStart(refresh As Boolean, resultsAtStart As Boolean, paneIsActive As Boolean) As FolderLoadStartPlan
-            Return New FolderLoadStartPlan(refresh, resultsAtStart, paneIsActive)
+        ''' <summary>
+        ''' 読み込みを始めるときのする・しないを決める（paneIsActive はアクティブなペインか、restoresView は履歴の検索結果・候補へ戻る要求か、
+        ''' reopensShownFolder は全部出ている今のフォルダを開き直すか）。
+        ''' </summary>
+        Public Shared Function ForLoadStart(refresh As Boolean, resultsAtStart As Boolean, paneIsActive As Boolean, Optional restoresView As Boolean = False,
+                                            Optional reopensShownFolder As Boolean = False) As FolderLoadStartPlan
+            Return New FolderLoadStartPlan(refresh, resultsAtStart, paneIsActive, restoresView, reopensShownFolder)
         End Function
 
         ''' <summary>入力から、することを決める。</summary>

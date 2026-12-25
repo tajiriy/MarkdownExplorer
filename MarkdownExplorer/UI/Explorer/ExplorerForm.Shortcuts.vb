@@ -118,7 +118,7 @@ Partial Public Class ExplorerForm
         RefreshDriveSpaces(TimeSpan.Zero)
         If ActivePane.IsShowingResults Then
             RunSearch(ActivePane)
-        ElseIf ActivePane.ContentsIncomplete AndAlso ActivePane.LoadCancellation IsNot Nothing Then
+        ElseIf ActivePane.ContentsIncomplete AndAlso ActivePane.LoadCancellation IsNot Nothing AndAlso Not ActivePane.LoadIsRefresh Then
             ' 途中まで出しているフォルダは、読み込みを止めずに、読み終えた後で読み直す（02 §5.2）
             ActivePane.ChangedWhileLoading = True
             MessageLabel.PlainText = LoadingReloadNotice

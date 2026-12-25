@@ -536,7 +536,15 @@ Partial Public Class ExplorerForm
             If IsDisposed OrElse Not runner.IsCurrent(started) Then Return
             _searchPending = False
             ShowResults(pane, presentation, watch, text, options.QuickAccess Is Nothing)
-            If fromPartialListing AndAlso pane.ContentsIncomplete AndAlso pane Is ActivePane Then MessageLabel.PlainText = PartialSearchNotice
+            If fromPartialListing Then
+                pane.ResultsFromPartialListing = True
+                If Not pane.ContentsIncomplete Then
+                    ' 検索している間に読み終えた
+                    SearchPartialResultsAgain(pane)
+                ElseIf pane Is ActivePane Then
+                    MessageLabel.PlainText = PartialSearchNotice
+                End If
+            End If
         Catch ex As OperationCanceledException
             ' 次の入力で取り消した（次の検索が待ちの印を引き継ぐ）
         Catch ex As ObjectDisposedException When _searchStopped OrElse IsDisposed
@@ -590,6 +598,7 @@ Partial Public Class ExplorerForm
     ''' ステータスバーに出す。フォーカスは検索ボックスのまま（続けて入力できる）。inZip（zip の中で探した結果。M4-112）なら、索引の知らせは出さない。
     ''' </summary>
     Private Sub ShowResults(pane As ExplorerPane, presentation As SearchPresentation, watch As Stopwatch, query As String, withoutQuickAccess As Boolean, Optional inZip As Boolean = False)
+        pane.ResultsFromPartialListing = False
         Dim notices As New List(Of SearchResultRow)()
         Dim notice As String = If(inZip, Nothing, If(NoRootsNotice(), If(DriveListScopeNotice(pane, query), ScopeNotice(presentation.Coverage))))
         ' 範囲が索引の対象外・一部だけが対象なら、結果の上に知らせの行を出す（「該当なし」と区別できるように。02 §3.3）

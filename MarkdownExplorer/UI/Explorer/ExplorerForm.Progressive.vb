@@ -1,6 +1,6 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
-Imports MarkdownExplorer.Core.Search
+Imports MarkdownExplorer.Core.Tabs
 Imports MarkdownExplorer.Platform
 
 ' 読むのに時間のかかるフォルダは、読めた分から一覧に出す（02 §5.2。M4-385）
@@ -97,6 +97,14 @@ Partial Public Class ExplorerForm
         End Try
     End Sub
 
+    ''' <summary>読み込み中の間だけの知らせを消す（「ここまでに読めた項目を選びました」は、全部は選ばれていないわけなので残す）。</summary>
+    Private Sub ClearLoadingNotice()
+        Select Case MessageLabel.PlainText
+            Case PartialSearchNotice, LoadingRefusalNotice, LoadingReloadNotice
+                MessageLabel.PlainText = ""
+        End Select
+    End Sub
+
     ''' <summary>ステータスバーの件数の所に、読み込み中の件数を出す（検索結果を出している間は、検索結果の件数のまま）。</summary>
     Private Sub ShowLoadingProgress(pane As ExplorerPane)
         If Not pane.IsShowingResults Then ShowCount(pane, String.Format("読み込み中… {0:N0} 個の項目", pane.RowCount))
@@ -139,35 +147,45 @@ Partial Public Class ExplorerForm
     ''' <summary>途中まで出していたフォルダを読み終えた。全部を出して、読み終えてからする処理をする。</summary>
     Private Sub CompleteProgressiveLoad(load As ProgressiveLoad, contents As FolderContents, column As SortColumn, descending As Boolean)
         Dim pane As ExplorerPane = load.Pane
-        Dim path As String = load.Request.Path
         Dim changed As Boolean = pane.ChangedWhileLoading
         UpdateIncompleteList(pane, contents)
         pane.ClearIncomplete()
         If Not pane.IsShowingResults Then ShowCount(pane, String.Format("{0:N0} 個の項目", pane.RowCount))
         pane.HeaderNote = Nothing
         UpdateTabTitle(pane)
-        WarmUpContextMenu(contents)
-        Dim service As Core.Index.IndexService = AppServices.Index
-        If service IsNot Nothing Then
-            ' 結果は待たない（ShowLoadedFolder と同じ）
-            Dim ignored As Task = service.CorrectFolderAsync(path)
-        End If
-        ' このフォルダの中を探した検索結果は、途中の中身で作ったかもしれないので、探し直す
-        ' 読み込み中の間だけの知らせは消す（「ここまでに読めた項目を選びました」は、全部は選ばれていないわけなので残す）
-        Select Case MessageLabel.PlainText
-            Case PartialSearchNotice, LoadingRefusalNotice, LoadingReloadNotice
-                MessageLabel.PlainText = ""
-        End Select
-        If pane.IsShowingResults AndAlso Not pane.ShowingCandidates AndAlso pane.ShownQuery IsNot Nothing AndAlso QueryScope(pane.ShownQuery) = SearchScope.Children Then
-            If pane Is ActivePane Then RunSearch(pane) Else PaneTabOf(pane).SearchAgain = True
-        End If
+        ClearLoadingNotice()
+        ' 読み込み中にアクティブにしたペインの知らせ
+        ShowPendingNotice(pane)
+        ' 途中の中身から作った検索結果は、全部の中身で探し直す
+        If pane.IsShowingResults AndAlso pane.ResultsFromPartialListing AndAlso Not pane.ShowingCandidates Then SearchPartialResultsAgain(pane)
         If column <> pane.SortBy OrElse descending <> pane.SortDescending Then ResortCurrent(pane)
-        pane.List.Update()
-        AppServices.Log.Write(LogLevel.Debug, String.Format("フォルダを表示した: {0}、{1:N0} 件、{2:F0} ms（読めた分から出した）", path, contents.Entries.Count,
-                                                            load.Watch.Elapsed.TotalMilliseconds))
-        If load.Request.Loaded IsNot Nothing Then load.Request.Loaded.Invoke()
+        FinishShownFolder(pane, load.Request, contents, load.Watch, "（読めた分から出した）")
         ' 読んでいる間に変更・読み直しの頼みがあったら、読み直す
         If changed Then ScheduleRefresh(pane, Nothing)
+    End Sub
+
+    ''' <summary>読み込み中の一覧から作った検索結果を、探し直す（アクティブでないペインは、アクティブにしたときに）。</summary>
+    Private Sub SearchPartialResultsAgain(pane As ExplorerPane)
+        If pane Is ActivePane Then RunSearch(pane) Else PaneTabOf(pane).SearchAgain = True
+    End Sub
+
+    ''' <summary>
+    ''' タブを出し直した読み込み request の続きで、残した条件 saved で検索し直す。途中の一覧で出した後に、利用者が検索の入力を打ち替えていたら、
+    ''' 残した条件で上書きしない（M4-385）。
+    ''' </summary>
+    Private Sub SearchAgainAfterLoad(pane As ExplorerPane, request As FolderLoad, saved As TabSearchState)
+        If request.ShownPartially Then
+            Dim current As String = If(pane Is ActivePane, SearchBox.Text, PaneTabOf(pane).SavedSearch?.Query)
+            If current <> saved.Query Then Return
+        End If
+        SearchAgainAfterShown(pane, saved)
+    End Sub
+
+    ''' <summary>読み切れなかったフォルダの一覧に、「途中まで」の印を付ける（ペインの見出しと件数）。</summary>
+    Private Sub ShowAsPartial(pane As ExplorerPane)
+        pane.HeaderNote = If(pane Is ActivePane, Nothing, "（途中まで）")
+        UpdateTabTitle(pane)
+        If Not pane.IsShowingResults Then ShowCount(pane, String.Format("{0:N0} 個の項目（途中まで）", pane.RowCount))
     End Sub
 
     ''' <summary>
@@ -175,10 +193,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub EndAbandonedIncompleteLoad(pane As ExplorerPane)
         pane.ClearIncomplete()
-        If IsDisposed Then Return
-        pane.HeaderNote = If(pane Is ActivePane, Nothing, "（途中まで）")
-        UpdateTabTitle(pane)
-        If Not pane.IsShowingResults Then ShowCount(pane, String.Format("{0:N0} 個の項目（途中まで）", pane.RowCount))
+        If Not IsDisposed Then ShowAsPartial(pane)
     End Sub
 
     ''' <summary>途中まで出したフォルダを読み切れなかった（切断など）。一覧は読めた分のまま知らせる。</summary>
@@ -190,9 +205,7 @@ Partial Public Class ExplorerForm
         If load.Request.TabSwitch AndAlso load.Request.Loaded IsNot Nothing Then load.Request.Loaded.Invoke()
         Dim message As String = "途中までしか読めませんでした: " & load.Request.Path & "（" & ex.Message & "）"
         If pane Is ActivePane Then MessageLabel.PlainText = message Else pane.ErrorNotice = message
-        pane.HeaderNote = If(pane Is ActivePane, Nothing, "（途中まで）")
-        UpdateTabTitle(pane)
-        If Not pane.IsShowingResults Then ShowCount(pane, String.Format("{0:N0} 個の項目（途中まで）", pane.RowCount))
+        ShowAsPartial(pane)
         ' 読んでいる途中でフォルダが消えたら、残っている上のフォルダへ移る（表示中のフォルダが消えたときと同じ）
         If TypeOf ex Is IO.DirectoryNotFoundException Then NavigateToExistingAncestor(pane, load.Request.Path)
     End Sub
