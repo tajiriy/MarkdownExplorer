@@ -279,8 +279,10 @@ Partial Public Class ExplorerForm
         BlankPane(active)
         ' 履歴が空なら新しい移動として読み、履歴に足す（TabSwitch にしない）
         Dim firstLoad As Boolean = pane.History.Index < 0
-        LoadFolder(active, New FolderLoad(entry.Path) With {.HistoryIndex = pane.History.Index, .SelectName = entry.FocusedName, .RestoreView = entry.SearchView, .TabSwitch = Not firstLoad,
-                               .Usage = If(firstLoad, pane.StartUsage, NavigationSource.None), .AllowArchive = Not firstLoad OrElse pane.StartAllowArchive, .Loaded = Sub()
+        Dim request As New FolderLoad(entry.Path) With {.HistoryIndex = pane.History.Index, .SelectName = entry.FocusedName, .RestoreView = entry.SearchView, .TabSwitch = Not firstLoad,
+                               .Usage = If(firstLoad, pane.StartUsage, NavigationSource.None), .AllowArchive = Not firstLoad OrElse pane.StartAllowArchive,
+                               .Failed = Sub(ex) If tab Is CurrentTab Then ShowUnreachableTab(active, entry, searchAgain, saved, place)}
+        request.Loaded = Sub()
                                If tab IsNot CurrentTab Then Return
                                ' 後ろに開いたときの利用は、出して読み込めてから数える（M4-20・M4-25）
                                If pane.PendingUsage <> NavigationSource.None Then
@@ -289,9 +291,11 @@ Partial Public Class ExplorerForm
                                End If
                                ' 検索バーとフォーカスはアクティブなペインのもの（読み込んでいる間にほかのペインをアクティブにしたら、検索し直すのは
                                ' アクティブにしたとき。M4-172 のレビュー）
-                               If searchAgain Then SearchAgainAfterShown(active, saved)
-                               If active Is ActivePane Then RestoreFocus(active, place)
-                           End Sub, .Failed = Sub(ex) If tab Is CurrentTab Then ShowUnreachableTab(active, entry, searchAgain, saved, place)})
+                               ' 途中の一覧で出した後は、その間に利用者が打ち替えた検索の入力と、移したフォーカスを戻さない（M4-385）
+                               If searchAgain AndAlso (active IsNot ActivePane OrElse Not request.ShownPartially OrElse SearchBox.Text = saved.Query) Then SearchAgainAfterShown(active, saved)
+                               If active Is ActivePane AndAlso Not request.ShownPartially Then RestoreFocus(active, place)
+                           End Sub
+        LoadFolder(active, request)
         RestoreFocus(active, place)
         UpdateNavigationButtons(active)
     End Sub

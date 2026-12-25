@@ -3,7 +3,7 @@
 Namespace FileSystem
 
     ''' <summary>
-    ''' 読むのに時間のかかるフォルダの、途中経過の知らせ（02 §5.1。M4-384）。<see cref="FolderContents.Load"/> に渡すと、読み始めて <see cref="FirstDelay"/> を
+    ''' 読むのに時間のかかるフォルダの、途中経過の知らせ（02 §5.2。M4-384）。<see cref="FolderContents.Load"/> に渡すと、読み始めて <see cref="FirstDelay"/> を
     ''' 過ぎた後、そこまでに読めた項目を並べて知らせ、その後は <see cref="Interval"/> ごとに知らせる。時間内に読み終わるフォルダでは何も知らせない。
     ''' 知らせは、項目を読んだときに調べる（列挙が止まっている間は知らせない）。読み込み 1 回に 1 つ作る。
     ''' </summary>

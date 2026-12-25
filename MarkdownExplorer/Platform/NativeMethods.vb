@@ -160,6 +160,20 @@ Namespace Platform
             SendMessage(listView, LVM_SETITEMSTATE, New IntPtr(index), item)
         End Sub
 
+        Private Const LVM_GETSELECTIONMARK As Integer = &H1000 + 66
+        Private Const LVM_SETSELECTIONMARK As Integer = &H1000 + 67
+
+        ''' <summary>リストビューの、Shift での範囲の選択の起点の行（なければ -1）。</summary>
+        Friend Shared Function GetListViewSelectionMark(listView As IntPtr) As Integer
+            Dim mark As Long = SendMessage(listView, LVM_GETSELECTIONMARK, IntPtr.Zero, IntPtr.Zero).ToInt64()
+            Return If(mark < 0 OrElse mark > Integer.MaxValue, -1, CInt(mark))
+        End Function
+
+        ''' <summary>リストビューの、Shift での範囲の選択の起点を index の行にする。</summary>
+        Friend Shared Sub SetListViewSelectionMark(listView As IntPtr, index As Integer)
+            SendMessage(listView, LVM_SETSELECTIONMARK, IntPtr.Zero, New IntPtr(index))
+        End Sub
+
         ''' <summary>プロセスのメモリの量（GetProcessMemoryInfo の PROCESS_MEMORY_COUNTERS_EX）。PrivateUsage がプライベートバイト。</summary>
         <StructLayout(LayoutKind.Sequential)>
         Friend Structure PROCESS_MEMORY_COUNTERS_EX

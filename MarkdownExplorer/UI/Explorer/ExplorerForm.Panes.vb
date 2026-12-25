@@ -299,6 +299,7 @@ Partial Public Class ExplorerForm
         pane.Archive = Nothing
         pane.ArchiveCatalog = Nothing
         pane.Contents = New FolderContents("", New List(Of FileEntry)())
+        pane.ClearIncomplete()
         pane.DriveRows = Nothing
     End Sub
 

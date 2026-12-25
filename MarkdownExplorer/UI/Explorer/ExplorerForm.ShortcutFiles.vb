@@ -24,7 +24,7 @@ Partial Public Class ExplorerForm
     ''' （「ZIP ファイルに圧縮する」と同じ。メニューもその選択でだけ出す）。zip の中では作らない。
     ''' </summary>
     Private Sub CreateShortcutsForSelection()
-        If IsDisposed Then Return
+        If IsDisposed OrElse RefuseWhileLoading(ActivePane) Then Return
         If InZipView(ActivePane) OrElse ZipResultsSelected Then
             MessageLabel.PlainText = ZipUnavailableNotice
             Return
@@ -209,7 +209,7 @@ Partial Public Class ExplorerForm
         ' 置いたファイルを出すのは、始めたペイン（見えていなければアクティブなペイン。04 §3）
         Dim pane As ExplorerPane = ActivePane
         Dim folder As String = FolderPath.Normalize(pane.Contents.Path)
-        If Not pane.TabShown Then Return
+        If Not pane.TabShown OrElse RefuseWhileLoading(pane) Then Return
         If pane.IsShowingResults OrElse InZipView(pane) OrElse folder Is Nothing Then
             MessageLabel.PlainText = "ここにはショートカットを作れません"
             Return

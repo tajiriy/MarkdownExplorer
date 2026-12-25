@@ -118,6 +118,10 @@ Partial Public Class ExplorerForm
         RefreshDriveSpaces(TimeSpan.Zero)
         If ActivePane.IsShowingResults Then
             RunSearch(ActivePane)
+        ElseIf ActivePane.ContentsIncomplete AndAlso ActivePane.LoadCancellation IsNot Nothing Then
+            ' 途中まで出しているフォルダは、読み込みを止めずに、読み終えた後で読み直す（02 §5.2）
+            ActivePane.ChangedWhileLoading = True
+            MessageLabel.PlainText = LoadingReloadNotice
         ElseIf Not ActivePane.TabShown Then
             ' タブを出し直している途中（一覧は空）。読み込んでいなければ、履歴の今の項目へ移る（読み込み中なら、その読み込みが出す。M4-184）
             Dim folder As String = PaneFolder(ActivePane)
@@ -155,6 +159,9 @@ Partial Public Class ExplorerForm
         If ActivePane.List.VirtualListSize = 0 Then Return
         NativeMethods.SetListViewSelection(ActivePane.List.Handle, -1, True)
         DeselectHeaderRows(ActivePane, 0, ActivePane.List.VirtualListSize - 1)
+        If ActivePane.ContentsIncomplete AndAlso Not ActivePane.IsShowingResults Then
+            MessageLabel.PlainText = String.Format("読み込み中なので、ここまでに読めた {0:N0} 個の項目を選びました", ActivePane.RowCount)
+        End If
     End Sub
 
     ''' <summary>
